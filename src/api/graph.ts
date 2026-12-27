@@ -67,10 +67,15 @@ export class GraphClient {
   }
 
   async userByAddress(address: string): Promise<GraphUser | null> {
+    return (await this.usersByAddress(address))[0] ?? null;
+  }
+
+  /** Can match several people: one person's mail may be another's sign-in name. */
+  async usersByAddress(address: string): Promise<GraphUser[]> {
     const escaped = address.replaceAll("'", "''");
     const filter = encodeURIComponent(`mail eq '${escaped}' or userPrincipalName eq '${escaped}'`);
     const url = `${GRAPH}/v1.0/users?$filter=${filter}&$select=id,displayName,mail,userPrincipalName`;
     const res = await this.session.request<{ value?: GraphUser[] }>(url, SCOPES.graphMe);
-    return res.body.value?.[0] ?? null;
+    return res.body.value ?? [];
   }
 }

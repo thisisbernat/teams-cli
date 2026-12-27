@@ -144,7 +144,8 @@ export interface MessageTarget {
   threadRootId?: string;
 }
 
-export interface DeleteMessageResult {
+export interface DeleteMessageResult
+  extends Pick<MessageView, "images" | "files" | "forwarded"> {
   conversation_id: string;
   message_id: string;
   dry_run?: boolean;
@@ -164,7 +165,6 @@ interface OwnMessage {
   props: Record<string, unknown>;
   conversationId: string;
   messageId: string;
-  myName: string;
 }
 
 interface RawConversation {
@@ -1311,15 +1311,17 @@ export class ChatsClient {
         `"${to}" is not an email or user ID. Find one with \`teams search "<name>" --scope people\`.`,
       );
     }
-    const user = isUserId(address)
-      ? await this.graph.userById(address)
-      : await this.graph.userByAddress(address);
+    const matches = isUserId(address)
+      ? [await this.graph.userById(address)]
+      : await this.graph.usersByAddress(address);
+    if (matches.length > 1) {
+      const people = matches.map((u) => `${u?.displayName ?? "unnamed"} (${u?.id})`).join(", ");
+      throw new Error(`Several people match "${address}": ${people}. Pass a user ID instead.`);
+    }
+    const user = matches[0];
     if (!user) throw new Error(`No one in your organization has the email or user ID "${address}".`);
 
-    // The token's own oid, not the cached account's: in a guest tenant the two differ.
-    const myId = decodeJwtClaims(await this.session.getToken(SCOPES.ic3))?.oid;
-    if (!myId) throw new Error("Could not determine your user id from the Teams token");
-
+    const myId = await this.myUserId();
     const isMe = user.id.toLowerCase() === myId.toLowerCase();
     const existing = isMe ? "48:notes" : await this.findOneOnOne(myId, user.id);
     if (!existing && user.userPrincipalName?.includes("#EXT#")) {
@@ -1343,6 +1345,13 @@ export class ChatsClient {
       outgoing.conversationId = await this.createOneOnOne(myId, user.id);
     }
     return { ...(await this.sendMessage(outgoing)), ...recipient(user, !existing) };
+  }
+
+  /** From the token, not the cached account: in a guest tenant the two differ. */
+  private async myUserId(): Promise<string> {
+    const myId = decodeJwtClaims(await this.session.getToken(SCOPES.ic3))?.oid;
+    if (!myId) throw new Error("Could not determine your user ID from the Teams token.");
+    return myId;
   }
 
   private async threadsUrl(): Promise<string> {
@@ -1379,7 +1388,7 @@ export class ChatsClient {
     });
     // Teams can accept the request and still leave a member out by policy, so look the chat up.
     const id = await this.findOneOnOne(myId, userId);
-    if (!id) throw new Error("Teams did not create the chat, so the message was not sent.");
+    if (!id) throw new Error("Teams did not confirm the new chat, so the message was not sent. It is safe to try again.");
     return id;
   }
 
@@ -1393,7 +1402,7 @@ export class ChatsClient {
       throw new Error(`Invalid message ID "${target.messageId}". Expected a numeric Teams message ID.`);
     }
     const baseUrl = await this.conversationsBaseUrl();
-    const me = await this.ensureMyIdentity();
+    const myId = await this.myUserId();
     const conversationId = target.threadRootId
       ? `${target.conversationId};messageid=${target.threadRootId}`
       : target.conversationId;
@@ -1403,13 +1412,10 @@ export class ChatsClient {
     if (!raw || typeof raw !== "object") {
       throw new Error(`Cannot ${action} message ${messageId}: it was not found.`);
     }
-    if (!me.userId) {
-      throw new Error(`Cannot ${action} message ${messageId}: could not determine the signed-in user.`);
-    }
-    if (extractUserIdFromMri(raw.from)?.toLowerCase() !== me.userId.toLowerCase()) {
+    if (extractUserIdFromMri(raw.from)?.toLowerCase() !== myId.toLowerCase()) {
       throw new Error(`Cannot ${action} message ${messageId}: you can only ${action} your own messages.`);
     }
-    return { url, raw, props: raw.properties ?? {}, conversationId, messageId, myName: me.displayName };
+    return { url, raw, props: raw.properties ?? {}, conversationId, messageId };
   }
 
   async deleteMessage(target: MessageTarget & { dryRun?: boolean }): Promise<DeleteMessageResult> {
@@ -1417,10 +1423,14 @@ export class ChatsClient {
     if (props.deletetime) {
       throw new Error(`Cannot delete message ${messageId}: it is already deleted.`);
     }
-    const result = {
+    const { text, images, files, forwarded } = parseChatsvcMessage(raw);
+    const result: DeleteMessageResult = {
       conversation_id: conversationId,
       message_id: messageId,
-      previous_text: parseChatsvcMessage(raw).text,
+      previous_text: text,
+      ...(images ? { images } : {}),
+      ...(files ? { files } : {}),
+      ...(forwarded ? { forwarded } : {}),
     };
     if (target.dryRun) return { ...result, dry_run: true };
     await this.session.request(`${url}?behavior=softDelete`, SCOPES.ic3, { method: "DELETE" });
@@ -1457,8 +1467,10 @@ export class ChatsClient {
     if (!text) {
       throw new Error("Message text cannot be empty");
     }
-    const own = await this.loadOwnMessage("edit", opts);
-    const { url, raw, props, messageId, conversationId: targetConv } = own;
+    const { url, raw, props, messageId, conversationId: targetConv } = await this.loadOwnMessage(
+      "edit",
+      opts,
+    );
     if (props.deletetime) {
       throw new Error(`Cannot edit message ${messageId}: it is deleted.`);
     }
@@ -1526,7 +1538,7 @@ export class ChatsClient {
         content,
         messagetype: "RichText/Html",
         contenttype: "text",
-        imdisplayname: raw.imdisplayname || own.myName,
+        imdisplayname: raw.imdisplayname || (await this.ensureMyIdentity()).displayName,
         amsreferences: Array.isArray(raw.amsreferences) ? raw.amsreferences : [],
         properties: {
           importance: props.importance ?? "",
