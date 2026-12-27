@@ -42,7 +42,14 @@ export class UnconfirmedWriteError extends Error {
 }
 
 /** Failures from before a connection existed, so the request can't have reached Teams. */
-const NOT_CONNECTED_CODES = new Set(["ECONNREFUSED", "ENOTFOUND", "ConnectionRefused", "FailedToOpenSocket"]);
+const NOT_CONNECTED_CODES = new Set([
+  "ECONNREFUSED",
+  "ENOTFOUND",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "ConnectionRefused",
+  "FailedToOpenSocket",
+]);
 
 function neverConnected(err: unknown): boolean {
   return NOT_CONNECTED_CODES.has(String((err as { code?: unknown } | null)?.code));
