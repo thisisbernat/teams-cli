@@ -65,6 +65,19 @@ test("overwrites only a path the caller named", async () => {
   expect(readFileSync(path, "utf8")).toBe("content");
 });
 
+test("parallel downloads of the same name don't overwrite each other", async () => {
+  let count = 0;
+  const { client, dir } = setup(ITEM, () => new Response(`body ${++count}`));
+  const results = await Promise.allSettled([client.download(LINK, dir), client.download(LINK, dir)]);
+  expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+  const rejected = results.find((r) => r.status === "rejected");
+  expect(String(rejected?.reason)).toContain("already exists");
+  expect(count).toBe(2);
+  expect(readdirSync(dir)).toEqual(["report.pdf"]);
+  const saved = results.findIndex((r) => r.status === "fulfilled") + 1;
+  expect(readFileSync(join(dir, "report.pdf"), "utf8")).toBe(`body ${saved}`);
+});
+
 test("a download that breaks midway leaves the old file and no partial one", async () => {
   const { client, dir } = setup(ITEM, () => {
     let sent = false;
