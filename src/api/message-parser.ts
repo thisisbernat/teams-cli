@@ -1,5 +1,5 @@
 import { emojiForReactionKey } from "./emotions";
-import { htmlToReadableText, unescapeHtml } from "./markdown";
+import { extractAttr, htmlToReadableText, isEmojiSprite, unescapeHtml } from "./markdown";
 
 export interface ImageInfo {
   image_id: string;
@@ -122,12 +122,6 @@ export function parseJsonProperty<T>(value: unknown): T | null {
   return null;
 }
 
-function extractAttr(tag: string, name: string): string | undefined {
-  const re = new RegExp(`\\b${name}\\s*=\\s*"([^"]*)"`, "i");
-  const match = tag.match(re);
-  return match?.[1] !== undefined ? unescapeHtml(match[1]) : undefined;
-}
-
 const REPLY_BLOCKQUOTE_RE =
   /<blockquote[^>]*itemtype="http:\/\/schema\.skype\.com\/Reply"[^>]*>([\s\S]*?)<\/blockquote>/i;
 
@@ -156,11 +150,6 @@ function parseQuote(html: string): { quote?: QuoteInfo; strippedHtml: string } {
     },
     strippedHtml,
   };
-}
-
-function isEmojiSprite(tag: string): boolean {
-  const itemType = (extractAttr(tag, "itemtype") ?? "").toLowerCase();
-  return itemType.includes("emoji") || (extractAttr(tag, "src") ?? "").includes("/emoticons/");
 }
 
 /**
