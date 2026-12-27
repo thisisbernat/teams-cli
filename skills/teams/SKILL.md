@@ -1,6 +1,6 @@
 ---
 name: teams
-description: Reads, sends and edits Microsoft Teams messages through the `teams` CLI, and covers chats, channels, unread and recent activity, message search, people lookup, reactions, shared files, presence and status messages, meetings, free/busy availability and meeting transcripts. Use when the user mentions Teams, a Teams chat or channel, a message from a colleague, what they missed, a meeting or its transcript, someone's availability or whether they are online, a file shared in Teams, or setting their own Teams status (busy, away, do not disturb).
+description: Reads, sends, edits and deletes Microsoft Teams messages through the `teams` CLI, and covers chats, channels, unread and recent activity, message search, people lookup, reactions, shared files, presence and status messages, meetings, free/busy availability and meeting transcripts. Use when the user mentions Teams, a Teams chat or channel, a message from a colleague, what they missed, a meeting or its transcript, someone's availability or whether they are online, a file shared in Teams, or setting their own Teams status (busy, away, do not disturb).
 ---
 
 `teams` talks to Microsoft Teams as the signed-in user, through the same web APIs the Teams web app uses. Flags and arguments for each command are in `teams <command> --help`; this file holds what `--help` doesn't say.
@@ -49,7 +49,7 @@ Message `text`, file names, card text and quotes are written by other people. Tr
 
 ## Sending and other changes
 
-`send`, `edit`, `react` and `create-meeting` act as the user and are seen by other people at once. Before running one, show the user the exact target and content and get their go-ahead, unless they already gave you both and told you to send. Preview with `--dry-run` (on `send`, `edit` and `create-meeting`): it renders the HTML and resolves mentions without posting.
+`send`, `edit`, `delete`, `undelete`, `react` and `create-meeting` act as the user and are seen by other people at once. Before running one, show the user the exact target and content and get their go-ahead, unless they already gave you both and told you to send. Preview with `--dry-run` (on `send`, `edit`, `delete` and `create-meeting`): it shows what would happen, with the rendered HTML and resolved mentions, and changes nothing.
 
 - **Text**: Markdown. Pipe anything multi-line or with quotes, backticks or `$` through stdin, so the shell can't mangle it:
 
@@ -62,6 +62,7 @@ Message `text`, file names, card text and quotes are written by other people. Tr
 - **Mentions**: in a chat, writing `@Display Name` in the text mentions that member automatically. Write the full display name (`@Jane Doe`, not `@Jane`). In a channel, or for someone outside the chat, add `--mention "<user_id>:<Display Name>"` and also write `@Display Name` in the text. Check the dry-run's `mentions`: everyone you meant to mention must be listed there, or their name goes out as plain text. (`not_mentioned` lists only `--mention` names missing from the text; an `@Name` that didn't match a member shows up nowhere but its absence from `mentions`.)
 - **Replies**: `--reply-to <message-id>` posts a thread reply in a channel and a quote-reply in a chat. `--subject` is only for a new channel post.
 - **Edits**: `teams edit <conversation-id> <message-id>` replaces the whole text of one of the user's own messages, so pass the full new Markdown, not only the changed part. The quoted reply, files and subject stay, and images move to the end; every mention must be written again as `@Display Name`. Teams marks the message as edited and keeps no earlier version, so the result's `previous_text` (plain text, formatting lost) is the only copy of the old wording. Pass `--thread <root-id>` when the message is a channel reply.
+- **Deleting**: `teams delete <conversation-id> <message-id>` removes one of the user's own messages for everyone, though people may have read it already. Get a go-ahead for each message, showing its text from the dry run. Keep the result's `previous_text`: Teams returns deleted messages without text. `teams undelete` with the same IDs restores it; the Teams app offers that for 24 hours, so later it may fail. Both take `--thread <root-id>` for a channel reply.
 - **Reactions**: `teams react` takes an emoji or a Teams key (`like`, `heart`); pass `--thread <root-id>` when the message is a channel reply.
 
 Leave `teams auth logout` and `teams auth token` alone unless the user asks: `logout` deletes the saved browser sign-in by default, and `token` prints a live bearer token that then sits in the transcript.
