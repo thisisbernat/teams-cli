@@ -12,7 +12,12 @@ import { SearchClient, type SearchScope } from "./api/search";
 import { TranscriptsClient } from "./api/transcripts";
 import { loginOnHost, receiveLogin, receiveLoginCheck } from "./auth/remote-login";
 import { resolveScopeAlias } from "./auth/scopes";
-import { AuthRequiredError, TeamsApiError, TeamsSession } from "./auth/session";
+import {
+  AuthRequiredError,
+  TeamsApiError,
+  TeamsSession,
+  UnconfirmedWriteError,
+} from "./auth/session";
 import {
   hasJsonFlagInArgv,
   parseIntOption,
@@ -979,7 +984,9 @@ async function main(): Promise<void> {
         ? "auth_required"
         : err instanceof TeamsApiError
           ? `http_${err.status}`
-          : "error";
+          : err instanceof UnconfirmedWriteError
+            ? "unconfirmed"
+            : "error";
 
     if (isJson) {
       console.error(JSON.stringify({ error: code, message }));

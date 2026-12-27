@@ -19,7 +19,12 @@ import { ChatsClient } from "../src/api/chats";
 import { watchEvents, type WatchEvent, type WatchWebSocket } from "../src/api/realtime";
 import { waitForCdpReady } from "../src/auth/browser";
 import { SCOPES, scopeKey } from "../src/auth/scopes";
-import { AuthRequiredError, TeamsApiError, TeamsSession } from "../src/auth/session";
+import {
+  AuthRequiredError,
+  TeamsApiError,
+  TeamsSession,
+  UnconfirmedWriteError,
+} from "../src/auth/session";
 import {
   PROFILE_MARKER_FILENAME,
   prepareProfileDir,
@@ -1674,6 +1679,61 @@ describe("TeamsSession 429 retry idempotency", () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+});
+
+describe("unconfirmed writes", () => {
+  const post = async (respond: () => Response, unconfirmedMessage?: string): Promise<unknown> => {
+    const session = new TeamsSession({ configDir: makeTempDir() });
+    session.getToken = async () => "tok-1";
+    const originalFetch = globalThis.fetch;
+    let fetchCalls = 0;
+    globalThis.fetch = (async () => {
+      fetchCalls++;
+      return respond();
+    }) as unknown as typeof fetch;
+    try {
+      return await session
+        .request("https://graph.microsoft.com/v1.0/me/events", SCOPES.graphCalendars, {
+          method: "POST",
+          body: {},
+          unconfirmedMessage,
+        })
+        .catch((err: unknown) => err);
+    } finally {
+      globalThis.fetch = originalFetch;
+      expect(fetchCalls).toBe(1);
+    }
+  };
+  const fail = (code: string) => () => {
+    throw Object.assign(new TypeError(code), { code });
+  };
+
+  test("a write that may have gone through is reported as such", async () => {
+    const brokenBody = () =>
+      new Response(new ReadableStream({ start: (c) => c.error(new Error("connection lost")) }), {
+        status: 201,
+      });
+    for (const respond of [
+      fail("ECONNRESET"),
+      () => {
+        throw new DOMException("The operation timed out.", "TimeoutError");
+      },
+      () => new Response("", { status: 503 }),
+      () => new Response("", { status: 408 }),
+      brokenBody,
+    ]) {
+      const err = await post(respond, "May have been sent.");
+      expect(err).toBeInstanceOf(UnconfirmedWriteError);
+      expect((err as Error).message).toStartWith("May have been sent. (");
+    }
+  });
+
+  test("a write that certainly failed keeps its own error", async () => {
+    expect(await post(() => new Response("", { status: 403 }), "x")).toBeInstanceOf(TeamsApiError);
+    expect(await post(fail("ECONNREFUSED"), "x")).toMatchObject({ code: "ECONNREFUSED" });
+    expect(await post(fail("ENOTFOUND"), "x")).toMatchObject({ code: "ENOTFOUND" });
+    expect(await post(() => new Response("", { status: 503 }))).toBeInstanceOf(TeamsApiError);
   });
 });
 

@@ -326,6 +326,8 @@ export class CalendarClient {
     }>(`${GRAPH}/v1.0/me/events`, SCOPES.graphCalendars, {
       method: "POST",
       body: payload,
+      unconfirmedMessage:
+        "Teams did not confirm the meeting, so it may have been created and its invitations sent. Check the calendar before creating it again.",
     });
 
     return {

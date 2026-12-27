@@ -32,6 +32,22 @@ export class AuthRequiredError extends Error {
   }
 }
 
+/** A write that Teams may have performed although no clear answer came back. */
+export class UnconfirmedWriteError extends Error {
+  constructor(message: string, cause: unknown) {
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    super(`${message} (${detail})`, { cause });
+    this.name = "UnconfirmedWriteError";
+  }
+}
+
+/** Failures from before a connection existed, so the request can't have reached Teams. */
+const NOT_CONNECTED_CODES = new Set(["ECONNREFUSED", "ENOTFOUND", "ConnectionRefused", "FailedToOpenSocket"]);
+
+function neverConnected(err: unknown): boolean {
+  return NOT_CONNECTED_CODES.has(String((err as { code?: unknown } | null)?.code));
+}
+
 export class TeamsApiError extends Error {
   readonly status: number;
   readonly url: string;
@@ -84,6 +100,11 @@ export interface ApiRequestOptions {
    * Defaults to true for GET/PUT/DELETE and false for POST/PATCH.
    */
   idempotent?: boolean;
+  /**
+   * For writes that must not be repeated blindly: the message of the UnconfirmedWriteError thrown
+   * when the request may have gone through (timeout, dropped connection, HTTP 408 or 5xx).
+   */
+  unconfirmedMessage?: string;
 }
 
 export interface ApiResponse<T = unknown> {
@@ -618,6 +639,12 @@ export class TeamsSession {
     let didRefresh = false;
     let rejectedToken: string | undefined;
     let throttleRetries = 0;
+    const rethrow = (err: unknown): never => {
+      if (opts.unconfirmedMessage && !neverConnected(err)) {
+        throw new UnconfirmedWriteError(opts.unconfirmedMessage, err);
+      }
+      throw err;
+    };
 
     while (true) {
       const headers = new Headers(opts.headers);
@@ -653,7 +680,7 @@ export class TeamsSession {
         body: bodyInit,
         redirect: "manual",
         signal: AbortSignal.timeout(30_000),
-      });
+      }).catch(rethrow);
 
       if (response.status >= 300 && response.status < 400) {
         const location = response.headers.get("Location") ?? "(no Location header)";
@@ -682,7 +709,7 @@ export class TeamsSession {
       }
 
       let parsedBody: unknown;
-      const text = await response.text();
+      const text = await response.text().catch(rethrow);
       if (!text) {
         parsedBody = null;
       } else {
@@ -694,7 +721,9 @@ export class TeamsSession {
       }
 
       if (!response.ok) {
-        throw new TeamsApiError(response.status, url, parsedBody);
+        const error = new TeamsApiError(response.status, url, parsedBody);
+        if (response.status >= 500 || response.status === 408) rethrow(error);
+        throw error;
       }
 
       return {

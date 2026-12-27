@@ -1217,7 +1217,13 @@ export class ChatsClient {
     const res = await this.session.request<{ OriginalArrivalTime?: string | number }>(
       postUrl,
       SCOPES.ic3,
-      { method: "POST", idempotent: true, body },
+      {
+        method: "POST",
+        idempotent: true,
+        body,
+        unconfirmedMessage:
+          "Teams did not confirm the message, so it may have been sent. Check the conversation before sending it again.",
+      },
     );
 
     const messageId =
