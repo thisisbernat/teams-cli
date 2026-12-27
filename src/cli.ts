@@ -673,6 +673,63 @@ program
   });
 
 program
+  .command("delete")
+  .description("Delete one of your own messages, for everyone in the conversation")
+  .argument("<conversation-id>", "Chat or channel conversation ID")
+  .argument("<message-id>", "ID of your message to delete")
+  .option("--thread <root-id>", "Channel thread root message ID (when deleting a channel reply)")
+  .option("--dry-run", "Show the message without deleting it")
+  .action(async function (
+    this: Command,
+    conversationId: string,
+    messageId: string,
+    cmdOpts: { thread?: string; dryRun?: boolean },
+  ) {
+    const { session, opts } = makeSession(this);
+    const result = await new ChatsClient(session).deleteMessage({
+      conversationId,
+      messageId,
+      threadRootId: cmdOpts.thread,
+      dryRun: cmdOpts.dryRun,
+    });
+    if (opts.json) {
+      printJson(result);
+      return;
+    }
+    const label = result.dry_run ? style.yellow("Dry run (not deleted):") : style.green("Deleted");
+    console.log(`${label} ${style.cyan(result.conversation_id)} ${style.dim(`#${result.message_id}`)}`);
+    console.log(`  text: ${sanitizeInlineText(result.previous_text)}`);
+  });
+
+program
+  .command("undelete")
+  .description("Restore one of your own messages that you deleted recently")
+  .argument("<conversation-id>", "Chat or channel conversation ID")
+  .argument("<message-id>", "ID of your deleted message")
+  .option("--thread <root-id>", "Channel thread root message ID (when restoring a channel reply)")
+  .action(async function (
+    this: Command,
+    conversationId: string,
+    messageId: string,
+    cmdOpts: { thread?: string },
+  ) {
+    const { session, opts } = makeSession(this);
+    const result = await new ChatsClient(session).undeleteMessage({
+      conversationId,
+      messageId,
+      threadRootId: cmdOpts.thread,
+    });
+    if (opts.json) {
+      printJson(result);
+      return;
+    }
+    console.log(
+      `${style.green("Restored")} ${style.cyan(result.conversation_id)} ${style.dim(`#${result.message_id}`)}`,
+    );
+    console.log(`  text: ${sanitizeInlineText(result.text)}`);
+  });
+
+program
   .command("react")
   .description("Add or remove an emoji reaction on a message")
   .argument("<conversation-id>", "Chat or channel conversation ID")

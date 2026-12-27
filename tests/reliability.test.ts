@@ -1510,7 +1510,7 @@ describe("ChatsClient.editMessage", () => {
 
   test.each([
     ["someone else's message", { from: "8:orgid:alice-1" }, {}, "only edit your own"],
-    ["a deleted message", { properties: { deletetime: 1 } }, {}, "missing or deleted"],
+    ["a deleted message", { properties: { deletetime: 1 } }, {}, "it is deleted"],
     ["a call recording", { messagetype: "RichText/Media_CallRecording" }, {}, "only regular text"],
     ["a forwarded message", { properties: { forwardedMessages: '[{"originalMessageId":"1"}]' } }, {}, "only regular text"],
     ["empty text", {}, { text: "  " }, "cannot be empty"],

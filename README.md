@@ -98,6 +98,9 @@ teams send <chat-id> "Preview only" --dry-run
 
 teams edit <conversation-id> <message-id> "Deploy **rolled back**" [--thread <root-id>] [--dry-run]
 
+teams delete <conversation-id> <message-id> [--thread <root-id>] [--dry-run]
+teams undelete <conversation-id> <message-id> [--thread <root-id>]
+
 teams react <conversation-id> <message-id> "👍" [--thread <root-id>]
 teams react <conversation-id> <message-id> "👍" --remove [--thread <root-id>]
 
@@ -106,6 +109,8 @@ teams file <link> [-o ./report.pdf]            # link of a file from `teams read
 ```
 
 > `teams edit` works only on your own messages. It replaces the text and keeps the quoted reply, files, subject and images (moved after the text).
+
+> `teams delete` works only on your own messages, and removes them for everyone. The Teams app offers to undo a deletion for 24 hours; `teams undelete` may not work after that.
 
 > When `-o/--output` is omitted on `teams image`, text mode writes `<image-id>.<ext>` into the current working directory, while `--json` returns base64 inline. `teams file` always saves to disk, under the file's own name unless `-o` says otherwise, and doesn't overwrite a file you didn't name with `-o`.
 

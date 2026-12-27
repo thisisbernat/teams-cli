@@ -121,6 +121,35 @@ export interface EditMessageResult {
   images_kept: number;
 }
 
+export interface MessageTarget {
+  conversationId: string;
+  messageId: string;
+  threadRootId?: string;
+}
+
+export interface DeleteMessageResult {
+  conversation_id: string;
+  message_id: string;
+  dry_run?: boolean;
+  /** Teams returns a deleted message without its text, so this is the only copy until it's undeleted. */
+  previous_text: string;
+}
+
+export interface UndeleteMessageResult {
+  conversation_id: string;
+  message_id: string;
+  text: string;
+}
+
+interface OwnMessage {
+  url: string;
+  raw: RawChatsvcMessage;
+  props: Record<string, unknown>;
+  conversationId: string;
+  messageId: string;
+  myName: string;
+}
+
 interface RawConversation {
   id?: string;
   type?: string;
@@ -1240,6 +1269,70 @@ export class ChatsClient {
     };
   }
 
+  /** Loads a message, deleted or not, and refuses it unless the signed-in user sent it. */
+  private async loadOwnMessage(
+    action: "edit" | "delete" | "undelete",
+    target: MessageTarget,
+  ): Promise<OwnMessage> {
+    const messageId = target.messageId.trim();
+    if (!/^\d+$/.test(messageId)) {
+      throw new Error(`Invalid message ID "${target.messageId}". Expected a numeric Teams message ID.`);
+    }
+    const baseUrl = await this.conversationsBaseUrl();
+    const me = await this.ensureMyIdentity();
+    const conversationId = target.threadRootId
+      ? `${target.conversationId};messageid=${target.threadRootId}`
+      : target.conversationId;
+    const url = `${baseUrl}/${encodeComponent(conversationId)}/messages/${encodeComponent(messageId)}`;
+
+    const { body: raw } = await this.session.request<RawChatsvcMessage>(`${url}?${VIEW}`, SCOPES.ic3);
+    if (!raw || typeof raw !== "object") {
+      throw new Error(`Cannot ${action} message ${messageId}: it was not found.`);
+    }
+    if (!me.userId) {
+      throw new Error(`Cannot ${action} message ${messageId}: could not determine the signed-in user.`);
+    }
+    if (extractUserIdFromMri(raw.from)?.toLowerCase() !== me.userId.toLowerCase()) {
+      throw new Error(`Cannot ${action} message ${messageId}: you can only ${action} your own messages.`);
+    }
+    return { url, raw, props: raw.properties ?? {}, conversationId, messageId, myName: me.displayName };
+  }
+
+  async deleteMessage(target: MessageTarget & { dryRun?: boolean }): Promise<DeleteMessageResult> {
+    const { url, raw, props, conversationId, messageId } = await this.loadOwnMessage("delete", target);
+    if (props.deletetime) {
+      throw new Error(`Cannot delete message ${messageId}: it is already deleted.`);
+    }
+    const result = {
+      conversation_id: conversationId,
+      message_id: messageId,
+      previous_text: parseChatsvcMessage(raw).text,
+    };
+    if (target.dryRun) return { ...result, dry_run: true };
+    await this.session.request(`${url}?behavior=softDelete`, SCOPES.ic3, { method: "DELETE" });
+    return result;
+  }
+
+  async undeleteMessage(target: MessageTarget): Promise<UndeleteMessageResult> {
+    const { url, props, conversationId, messageId } = await this.loadOwnMessage("undelete", target);
+    if (!props.deletetime) {
+      throw new Error(`Cannot undelete message ${messageId}: it is not deleted.`);
+    }
+    await this.session.request(`${url}/properties?name=deletetime`, SCOPES.ic3, {
+      method: "DELETE",
+      body: { deletetime: null },
+    });
+    const { raw, props: restored } = await this.loadOwnMessage("undelete", target);
+    if (restored.deletetime) {
+      throw new Error(`Teams did not restore message ${messageId}. It may have been deleted too long ago.`);
+    }
+    return {
+      conversation_id: conversationId,
+      message_id: messageId,
+      text: parseChatsvcMessage(raw).text,
+    };
+  }
+
   /**
    * Replaces the text of one of the user's own messages. chatsvc overwrites the whole message, so
    * everything the new Markdown can't express (quoted reply, images, files, cards, subject) is
@@ -1250,29 +1343,10 @@ export class ChatsClient {
     if (!text) {
       throw new Error("Message text cannot be empty");
     }
-    const messageId = opts.messageId.trim();
-    if (!/^\d+$/.test(messageId)) {
-      throw new Error(`Invalid message ID "${opts.messageId}". Expected a numeric Teams message ID.`);
-    }
-
-    const baseUrl = await this.conversationsBaseUrl();
-    const me = await this.ensureMyIdentity();
-    const targetConv = opts.threadRootId
-      ? `${opts.conversationId};messageid=${opts.threadRootId}`
-      : opts.conversationId;
-    const url = `${baseUrl}/${encodeComponent(targetConv)}/messages/${encodeComponent(messageId)}`;
-
-    const { body: raw } = await this.session.request<RawChatsvcMessage>(`${url}?${VIEW}`, SCOPES.ic3);
-    const props = raw?.properties ?? {};
-    if (!raw || typeof raw !== "object" || props.deletetime) {
-      throw new Error(`Cannot edit message ${messageId}: it is missing or deleted.`);
-    }
-    const senderId = extractUserIdFromMri(raw.from);
-    if (!me.userId) {
-      throw new Error(`Cannot edit message ${messageId}: could not determine the signed-in user.`);
-    }
-    if (senderId?.toLowerCase() !== me.userId.toLowerCase()) {
-      throw new Error(`Cannot edit message ${messageId}: you can only edit your own messages.`);
+    const own = await this.loadOwnMessage("edit", opts);
+    const { url, raw, props, messageId, conversationId: targetConv } = own;
+    if (props.deletetime) {
+      throw new Error(`Cannot edit message ${messageId}: it is deleted.`);
     }
     const forwarded = parseJsonProperty<unknown[]>(props.forwardedMessages);
     if (
@@ -1338,7 +1412,7 @@ export class ChatsClient {
         content,
         messagetype: "RichText/Html",
         contenttype: "text",
-        imdisplayname: raw.imdisplayname || me.displayName,
+        imdisplayname: raw.imdisplayname || own.myName,
         amsreferences: Array.isArray(raw.amsreferences) ? raw.amsreferences : [],
         properties: {
           importance: props.importance ?? "",
