@@ -139,4 +139,16 @@ describe("CLI argument validation and exit codes", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test.each([
+    [["send"], "pass a conversation ID"],
+    [["send", "--to", "a@b.c", "19:x@thread.v2", "hi"], "pass only the text"],
+    [["send", "--to", "a@b.c", "hi", "--reply-to", "1"], "can't be combined"],
+  ])("send rejects an unclear target: %j", (args, message) => {
+    const { exitCode, stderr } = runCli([...args, "--json"]);
+    expect(exitCode).toBe(1);
+    const err = JSON.parse(stderr);
+    expect(err.error).toBe("invalid_arguments");
+    expect(err.message).toContain(message);
+  });
 });

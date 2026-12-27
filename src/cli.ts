@@ -4,7 +4,7 @@ import { basename } from "node:path";
 import { Argument, Command, CommanderError } from "commander";
 import pkg from "../package.json" with { type: "json" };
 import { CalendarClient } from "./api/calendar";
-import { ChatsClient } from "./api/chats";
+import { ChatsClient, type SendMessageResult, type SendToPersonResult } from "./api/chats";
 import { FilesClient } from "./api/files";
 import { GraphClient } from "./api/graph";
 import { PresenceClient, PRESENCE_STATES, type PresenceState } from "./api/presence";
@@ -546,8 +546,9 @@ async function resolveMessageText(textArg: string | undefined): Promise<string> 
 program
   .command("send")
   .description("Send a Markdown message to a chat or channel (pass '-' or pipe stdin to read message text)")
-  .argument("<conversation-id>", "Target chat or channel conversation ID")
+  .argument("[conversation-id]", "Target chat or channel conversation ID (leave it out with --to)")
   .argument("[text]", "Message text (Markdown supported; omit or pass '-' to read stdin)")
+  .option("--to <email-or-user-id>", "Send to a person in your organization, starting a 1:1 chat if there is none")
   .option("--reply-to <message-id>", "Reply to a message (channel thread reply or chat quote-reply)")
   .option("--subject <title>", "Subject for a new channel post")
   .option("--mention <user_id:Name>", "Explicit @mention (repeatable)", collectList, [])
@@ -555,9 +556,10 @@ program
   .option("--dry-run", "Render HTML & resolve mentions without sending")
   .action(async function (
     this: Command,
-    conversationId: string,
+    conversationArg: string | undefined,
     textArg: string | undefined,
     cmdOpts: {
+      to?: string;
       replyTo?: string;
       subject?: string;
       mention: string[];
@@ -565,8 +567,19 @@ program
       dryRun?: boolean;
     },
   ) {
+    const { to } = cmdOpts;
+    if (to === undefined && conversationArg === undefined) {
+      this.error("pass a conversation ID, or --to with an email or user ID");
+    }
+    if (to !== undefined) {
+      // With --to, the only argument left is the text.
+      if (textArg !== undefined) this.error("--to replaces the conversation ID: pass only the text");
+      if (cmdOpts.replyTo !== undefined || cmdOpts.subject !== undefined) {
+        this.error("--to can't be combined with --reply-to or --subject");
+      }
+    }
     const { session, opts } = makeSession(this);
-    const text = await resolveMessageText(textArg);
+    const text = await resolveMessageText(to === undefined ? textArg : conversationArg);
 
     const mentions = cmdOpts.mention.map(parseMentionArg);
     const images = cmdOpts.image.map((filePath) => ({
@@ -574,20 +587,25 @@ program
       filename: basename(filePath),
     }));
 
-    const result = await new ChatsClient(session).sendMessage({
-      conversationId,
-      text,
-      replyToMessageId: cmdOpts.replyTo,
-      subject: cmdOpts.subject,
-      mentions,
-      images,
-      dryRun: cmdOpts.dryRun,
-    });
+    const client = new ChatsClient(session);
+    const message = { text, mentions, images, dryRun: cmdOpts.dryRun };
+    const result: SendMessageResult & Partial<SendToPersonResult> =
+      to !== undefined
+        ? await client.sendToPerson({ ...message, to })
+        : await client.sendMessage({
+            ...message,
+            conversationId: conversationArg!,
+            replyToMessageId: cmdOpts.replyTo,
+            subject: cmdOpts.subject,
+          });
+    const person = result.to
+      ? ` to ${sanitizeInlineText(result.to.display_name ?? result.to.user_id)}${result.new_chat ? " (new chat)" : ""}`
+      : "";
 
     if (opts.json) {
       printJson(result);
     } else if (result.dry_run) {
-      console.log(style.yellow("Dry run (not sent):"));
+      console.log(style.yellow(`Dry run (not sent${person}):`));
       console.log(`  target: ${result.conversation_id}`);
       console.log(`  html:   ${result.html}`);
       if (result.mentions.length > 0) {
@@ -607,7 +625,7 @@ program
       }
     } else {
       console.log(
-        `${style.green("Sent")} ${style.cyan(result.conversation_id)}` +
+        `${style.green("Sent")}${person} ${style.cyan(result.conversation_id)}` +
           (result.message_id ? ` ${style.dim(`#${result.message_id}`)}` : ""),
       );
       if (result.not_mentioned && result.not_mentioned.length > 0) {

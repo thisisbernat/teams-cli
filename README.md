@@ -94,6 +94,7 @@ echo "Multiline update" | teams send <conversation-id>
 teams send <channel-id> "Notes" --subject "Weekly Sync"
 teams send <channel-id> "Sounds good!" --reply-to <root-msg-id>
 teams send <chat-id> "Hey @Jane Doe" --mention "<user-id>:Jane Doe" --image ./chart.png
+teams send --to alice@example.com "Hi!"          # by email or user ID; starts the 1:1 chat if there is none
 teams send <chat-id> "Preview only" --dry-run
 
 teams edit <conversation-id> <message-id> "Deploy **rolled back**" [--thread <root-id>] [--dry-run]
@@ -111,6 +112,8 @@ teams file <link> [-o ./report.pdf]            # link of a file from `teams read
 > `teams edit` works only on your own messages. It replaces the text and keeps the quoted reply, files, subject and images (moved after the text).
 
 > `teams delete` works only on your own messages, and removes them for everyone. The Teams app offers to undo a deletion for 24 hours; `teams undelete` may not work after that.
+
+> `teams send --to` doesn't start chats with guests or people outside your organization.
 
 > When `-o/--output` is omitted on `teams image`, text mode writes `<image-id>.<ext>` into the current working directory, while `--json` returns base64 inline. `teams file` always saves to disk, under the file's own name unless `-o` says otherwise, and doesn't overwrite a file you didn't name with `-o`.
 

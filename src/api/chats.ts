@@ -1,9 +1,10 @@
 import { randomBytes } from "node:crypto";
 import { SCOPES } from "../auth/scopes";
 import { AuthRequiredError, TeamsApiError, type TeamsSession } from "../auth/session";
+import { decodeJwtClaims } from "../auth/store";
 import { AmsClient, validateImageUpload } from "./ams";
 import { allReactionKeysForInput, reactionKeyForInput } from "./emotions";
-import { GraphClient } from "./graph";
+import { GraphClient, isUserId, type GraphUser } from "./graph";
 import {
   applyChatsvcMentions,
   escapeHtml,
@@ -87,7 +88,23 @@ export interface SendMessageOptions {
   subject?: string;
   mentions?: Array<{ userId: string; name: string }>;
   images?: Array<{ bytes: Uint8Array; filename: string }>;
+  /** People to match `@Display Name` against, besides the chat's members. */
+  mentionCandidates?: ChatMemberInfo[];
   dryRun?: boolean;
+}
+
+export type SendToPersonOptions = Omit<
+  SendMessageOptions,
+  "conversationId" | "replyToMessageId" | "subject" | "mentionCandidates"
+> & {
+  /** An email or user ID. */
+  to: string;
+};
+
+export interface SendToPersonResult extends SendMessageResult {
+  to: { user_id: string; display_name?: string; email?: string };
+  /** Whether there was no 1:1 chat with this person before. */
+  new_chat: boolean;
 }
 
 export interface SendMessageResult {
@@ -332,6 +349,18 @@ function classifyChat(conv: RawConversation): ChatKind | null {
   }
   if (id.startsWith("19:")) return "group";
   return null;
+}
+
+function recipient(user: GraphUser, newChat: boolean): Pick<SendToPersonResult, "to" | "new_chat"> {
+  const email = user.mail || user.userPrincipalName;
+  return {
+    to: {
+      user_id: user.id,
+      ...(user.displayName ? { display_name: user.displayName } : {}),
+      ...(email ? { email } : {}),
+    },
+    new_chat: newChat,
+  };
 }
 
 function isChannelId(conversationId: string): boolean {
@@ -1115,7 +1144,12 @@ export class ChatsClient {
     const baseUrl = await this.conversationsBaseUrl();
     const me = await this.ensureMyIdentity();
 
-    const resolvedMentions = await this.resolveMentions(opts.conversationId, text, opts.mentions);
+    const resolvedMentions = await this.resolveMentions(
+      opts.conversationId,
+      text,
+      opts.mentions,
+      opts.mentionCandidates,
+    );
 
     let html = markdownToTeamsHtml(text);
     const {
@@ -1251,7 +1285,7 @@ export class ChatsClient {
         idempotent: true,
         body,
         unconfirmedMessage:
-          "Teams did not confirm the message, so it may have been sent. Check the conversation before sending it again.",
+          `Teams did not confirm the message, so it may have been sent. Check conversation ${targetConversation} before sending it again.`,
       },
     );
 
@@ -1267,6 +1301,86 @@ export class ChatsClient {
       ...(notMentioned.length > 0 ? { not_mentioned: notMentioned } : {}),
       images_uploaded: amsRefs.length,
     };
+  }
+
+  /** Sends to the 1:1 chat with a person, starting it if there is none yet. */
+  async sendToPerson({ to, ...message }: SendToPersonOptions): Promise<SendToPersonResult> {
+    const address = to.trim();
+    if (!isUserId(address) && !/^[^\s@]+@[^\s@]+$/.test(address)) {
+      throw new Error(
+        `"${to}" is not an email or user ID. Find one with \`teams search "<name>" --scope people\`.`,
+      );
+    }
+    const user = isUserId(address)
+      ? await this.graph.userById(address)
+      : await this.graph.userByAddress(address);
+    if (!user) throw new Error(`No one in your organization has the email or user ID "${address}".`);
+
+    // The token's own oid, not the cached account's: in a guest tenant the two differ.
+    const myId = decodeJwtClaims(await this.session.getToken(SCOPES.ic3))?.oid;
+    if (!myId) throw new Error("Could not determine your user id from the Teams token");
+
+    const isMe = user.id.toLowerCase() === myId.toLowerCase();
+    const existing = isMe ? "48:notes" : await this.findOneOnOne(myId, user.id);
+    if (!existing && user.userPrincipalName?.includes("#EXT#")) {
+      throw new Error(
+        `${user.displayName ?? address} is a guest, and teams-cli can't start chats with guests. Start it in Teams first.`,
+      );
+    }
+
+    const outgoing: SendMessageOptions = {
+      ...message,
+      // Teams derives a 1:1 chat's ID from its two members, so it is known before the chat exists.
+      conversationId: existing ?? `19:${[myId, user.id].sort().join("_")}@unq.gbl.spaces`,
+      mentionCandidates: user.displayName
+        ? [{ user_id: user.id, display_name: user.displayName }]
+        : [],
+    };
+    if (!existing) {
+      // Reject a bad message before a chat is created for it.
+      const preview = await this.sendMessage({ ...outgoing, dryRun: true });
+      if (message.dryRun) return { ...preview, ...recipient(user, true) };
+      outgoing.conversationId = await this.createOneOnOne(myId, user.id);
+    }
+    return { ...(await this.sendMessage(outgoing)), ...recipient(user, !existing) };
+  }
+
+  private async threadsUrl(): Promise<string> {
+    return `https://teams.cloud.microsoft/api/chatsvc/${await this.session.getRegion()}/v1/threads`;
+  }
+
+  private async findOneOnOne(myId: string, userId: string): Promise<string | null> {
+    const userIds = encodeComponent(`8:orgid:${myId},8:orgid:${userId}`);
+    const url = `${await this.threadsUrl()}/onetoone?${VIEW}&userIds=${userIds}&threadType=chat&isFederated=false`;
+    try {
+      const res = await this.session.request<{ id?: string }>(url, SCOPES.ic3);
+      if (!res.body?.id) throw new Error("Teams returned a chat without an ID");
+      return res.body.id;
+    } catch (err) {
+      if (err instanceof TeamsApiError && err.status === 404) return null;
+      throw err;
+    }
+  }
+
+  /** Safe to repeat: with `uniquerosterthread`, Teams keeps one 1:1 chat per pair of people. */
+  private async createOneOnOne(myId: string, userId: string): Promise<string> {
+    await this.session.request(await this.threadsUrl(), SCOPES.ic3, {
+      method: "POST",
+      idempotent: true,
+      body: {
+        members: [myId, userId].map((id) => ({ id: `8:orgid:${id}`, role: "Admin" })),
+        properties: {
+          threadType: "chat",
+          chatFilesIndexId: 2,
+          fixedRoster: true,
+          uniquerosterthread: true,
+        },
+      },
+    });
+    // Teams can accept the request and still leave a member out by policy, so look the chat up.
+    const id = await this.findOneOnOne(myId, userId);
+    if (!id) throw new Error("Teams did not create the chat, so the message was not sent.");
+    return id;
   }
 
   /** Loads a message, deleted or not, and refuses it unless the signed-in user sent it. */

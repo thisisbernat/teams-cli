@@ -1,5 +1,5 @@
 import { GRAPH, SCOPES } from "../auth/scopes";
-import type { TeamsSession } from "../auth/session";
+import { TeamsApiError, type TeamsSession } from "../auth/session";
 
 export interface GraphUser {
   id: string;
@@ -19,6 +19,12 @@ export interface GraphChannel {
   id: string;
   displayName: string;
   membershipType?: string;
+}
+
+const USER_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+export function isUserId(value: string): boolean {
+  return USER_ID.test(value);
 }
 
 export class GraphClient {
@@ -48,6 +54,16 @@ export class GraphClient {
     const url = `${GRAPH}/v1.0/teams/${encodeURIComponent(teamId)}/channels?$select=id,displayName,membershipType`;
     const res = await this.session.request<{ value?: GraphChannel[] }>(url, SCOPES.graphChannels);
     return res.body.value ?? [];
+  }
+
+  async userById(id: string): Promise<GraphUser | null> {
+    const url = `${GRAPH}/v1.0/users/${encodeURIComponent(id)}?$select=id,displayName,mail,userPrincipalName`;
+    try {
+      return (await this.session.request<GraphUser>(url, SCOPES.graphMe)).body;
+    } catch (err) {
+      if (err instanceof TeamsApiError && err.status === 404) return null;
+      throw err;
+    }
   }
 
   async userByAddress(address: string): Promise<GraphUser | null> {

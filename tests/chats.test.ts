@@ -100,3 +100,97 @@ describe("deleting and restoring messages", () => {
     await expect(client.undeleteMessage(target)).rejects.toThrow("did not restore");
   });
 });
+
+describe("sending to a person", () => {
+  const jane = { id: JANE, displayName: "Jane Doe", mail: "jane@example.com" };
+
+  function personSetup(opts: { user?: object | null; chat?: boolean; creates?: boolean } = {}) {
+    const { user = jane, creates = true } = opts;
+    let chat = opts.chat ?? false;
+    return setup(({ method, url }) => {
+      if (url.includes("/v1.0/users?")) return { value: user ? [user] : [] };
+      if (url.includes("/v1.0/users/")) {
+        if (!user) throw new TeamsApiError(404, url, null);
+        return user;
+      }
+      if (url.includes("/threads/onetoone?")) {
+        if (!chat) throw new TeamsApiError(404, url, null);
+        return { id: JANE_CHAT };
+      }
+      if (method === "POST" && url.endsWith("/v1/threads")) {
+        chat = creates;
+        return null;
+      }
+      return { OriginalArrivalTime: 1700000001000 };
+    });
+  }
+
+  test("uses the existing chat", async () => {
+    const { client, writes } = personSetup({ chat: true });
+    const res = await client.sendToPerson({ to: "jane@example.com", text: "Hi @Jane Doe" });
+    expect(res).toMatchObject({
+      conversation_id: JANE_CHAT,
+      message_id: "1700000001000",
+      to: { user_id: JANE, display_name: "Jane Doe", email: "jane@example.com" },
+      new_chat: false,
+      mentions: [{ user_id: JANE, name: "Jane Doe" }],
+    });
+    expect(writes).toHaveLength(1);
+    expect(writes[0]!.url).toEndWith(`/${JANE_CHAT}/messages`);
+  });
+
+  test("starts the chat first when there is none", async () => {
+    const { client, writes } = personSetup();
+    const res = await client.sendToPerson({ to: JANE, text: "Hi" });
+    expect(res).toMatchObject({ conversation_id: JANE_CHAT, new_chat: true });
+    expect(writes).toHaveLength(2);
+    expect(writes[0]!.url).toEndWith("/chatsvc/emea/v1/threads");
+    expect(writes[0]!.body).toEqual({
+      members: [
+        { id: `8:orgid:${ME}`, role: "Admin" },
+        { id: `8:orgid:${JANE}`, role: "Admin" },
+      ],
+      properties: { threadType: "chat", chatFilesIndexId: 2, fixedRoster: true, uniquerosterthread: true },
+    });
+    expect(writes[1]!.url).toEndWith(`/${JANE_CHAT}/messages`);
+  });
+
+  test("a dry run names the person and the chat, and creates nothing", async () => {
+    const { client, writes } = personSetup();
+    const res = await client.sendToPerson({ to: JANE, text: "Hi", dryRun: true });
+    expect(res).toMatchObject({
+      dry_run: true,
+      new_chat: true,
+      conversation_id: JANE_CHAT,
+      to: { display_name: "Jane Doe" },
+    });
+    expect(writes).toEqual([]);
+  });
+
+  test("sends to yourself in the notes chat", async () => {
+    const { client, writes } = personSetup({ user: { id: ME, displayName: "Me" } });
+    await client.sendToPerson({ to: ME, text: "Note" });
+    expect(writes.map((w) => w.url.split("/conversations/")[1])).toEqual(["48:notes/messages"]);
+  });
+
+  test("creates no chat for a bad recipient or message", async () => {
+    const guest = { ...jane, userPrincipalName: "jane_other.com#EXT#@example.com" };
+    for (const [opts, message, error] of [
+      [{}, { to: "Jane Doe", text: "Hi" }, "not an email or user ID"],
+      [{ user: null }, { to: "nobody@example.com", text: "Hi" }, "No one in your organization"],
+      [{ user: null }, { to: JANE, text: "Hi" }, "No one in your organization"],
+      [{ user: guest }, { to: JANE, text: "Hi" }, "is a guest"],
+      [{}, { to: JANE, text: "  " }, "cannot be empty"],
+    ] as const) {
+      const { client, writes } = personSetup(opts);
+      await expect(client.sendToPerson(message)).rejects.toThrow(error);
+      expect(writes).toEqual([]);
+    }
+  });
+
+  test("sends nothing when Teams doesn't create the chat", async () => {
+    const { client, writes } = personSetup({ creates: false });
+    await expect(client.sendToPerson({ to: JANE, text: "Hi" })).rejects.toThrow("was not sent");
+    expect(writes).toHaveLength(1);
+  });
+});
