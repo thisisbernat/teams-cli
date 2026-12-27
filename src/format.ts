@@ -7,7 +7,7 @@ import type {
   RecentTruncationInfo,
 } from "./api/chats";
 import type { MessageView } from "./api/message-parser";
-import type { PresenceView } from "./api/presence";
+import type { PeoplePresence, PresenceView } from "./api/presence";
 import type { WatchEvent } from "./api/realtime";
 import type { SearchResults } from "./api/search";
 import type { MeetingTranscript } from "./api/transcripts";
@@ -347,6 +347,23 @@ export function formatPresence(p: PresenceView): string {
   }
   if (p.out_of_office) lines.push(`  ${style.yellow("out of office")}`);
   return lines.join("\n");
+}
+
+export function formatPeoplePresence(res: PeoplePresence): string {
+  const blocks = res.people.map((p) => {
+    const activity = p.activity !== p.availability ? ` (${sanitizeInlineText(p.activity)})` : "";
+    const lines = [
+      `${style.bold(sanitizeInlineText(p.display_name ?? p.user))}: ${sanitizeInlineText(p.availability)}${activity}`,
+    ];
+    if (p.status_message) lines.push(`  message: ${sanitizeInlineText(p.status_message.text)}`);
+    if (p.out_of_office) lines.push(`  ${style.yellow("out of office")}`);
+    if (p.last_active_at) lines.push(style.dim(`  last active ${formatLocalTime(p.last_active_at)}`));
+    return lines.join("\n");
+  });
+  if (res.not_found.length > 0) {
+    blocks.push(style.yellow(`Not found: ${res.not_found.map(sanitizeInlineText).join(", ")}`));
+  }
+  return blocks.join("\n");
 }
 
 export function formatTranscript(t: MeetingTranscript): string {

@@ -54,11 +54,7 @@ export class GraphClient {
     const escaped = address.replaceAll("'", "''");
     const filter = encodeURIComponent(`mail eq '${escaped}' or userPrincipalName eq '${escaped}'`);
     const url = `${GRAPH}/v1.0/users?$filter=${filter}&$select=id,displayName,mail,userPrincipalName`;
-    try {
-      const res = await this.session.request<{ value?: GraphUser[] }>(url, SCOPES.graphMe);
-      return res.body.value?.[0] ?? null;
-    } catch {
-      return null;
-    }
+    const res = await this.session.request<{ value?: GraphUser[] }>(url, SCOPES.graphMe);
+    return res.body.value?.[0] ?? null;
   }
 }
