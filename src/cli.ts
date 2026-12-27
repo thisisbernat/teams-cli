@@ -5,6 +5,7 @@ import { Argument, Command, CommanderError } from "commander";
 import pkg from "../package.json" with { type: "json" };
 import { CalendarClient } from "./api/calendar";
 import { ChatsClient } from "./api/chats";
+import { FilesClient } from "./api/files";
 import { GraphClient } from "./api/graph";
 import { PresenceClient, PRESENCE_STATES, type PresenceState } from "./api/presence";
 import { watchEvents } from "./api/realtime";
@@ -34,8 +35,8 @@ import {
   formatLocalTime,
   formatMeetings,
   formatMessages,
-  formatPresence,
   formatPeoplePresence,
+  formatPresence,
   formatRecentMessages,
   formatSearchResults,
   formatTranscript,
@@ -324,7 +325,6 @@ presenceCmd
   .argument("[users...]", "Emails or user IDs of the people to look up (default: you)")
   .action(async function (this: Command, users: string[]) {
     const { session, opts } = makeSession(this);
-    const presence = await new PresenceClient(session).get();
     if (users.length > 0) {
       const result = await new PresenceClient(session).getPeople(users);
       if (opts.json) {
@@ -334,6 +334,7 @@ presenceCmd
       }
       return;
     }
+    const presence = await new PresenceClient(session).get();
     if (opts.json) {
       printJson(presence);
     } else {
@@ -762,6 +763,21 @@ program
       const defaultPath = `${imageId.replace(/[^A-Za-z0-9._-]/g, "_")}.${ext}`;
       writeFileSync(defaultPath, img.bytes);
       console.log(`Saved ${img.bytes.byteLength} bytes (${img.contentType}) to ${defaultPath}`);
+    }
+  });
+
+program
+  .command("file")
+  .description("Download a file shared in a chat or channel")
+  .argument("<link>", "files[].link from `teams read`, or a url from `teams search --scope files`")
+  .option("-o, --output <path>", "File or folder to save to (default: the file's own name, in the current folder)")
+  .action(async function (this: Command, link: string, cmdOpts: { output?: string }) {
+    const { session, opts } = makeSession(this);
+    const file = await new FilesClient(session).download(link, cmdOpts.output);
+    if (opts.json) {
+      printJson(file);
+    } else {
+      console.log(`Saved ${file.bytes} bytes to ${sanitizeInlineText(file.path)}`);
     }
   });
 
