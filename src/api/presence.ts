@@ -1,6 +1,7 @@
 import { PRESENCE, SCOPES } from "../auth/scopes";
 import type { TeamsSession } from "../auth/session";
 import { decodeJwtClaims } from "../auth/store";
+import { GraphClient } from "./graph";
 import { escapeHtml, htmlToReadableText } from "./markdown";
 
 export const PRESENCE_STATES = [
@@ -23,6 +24,7 @@ const WIRE_AVAILABILITY: Record<PresenceState, string> = {
   offline: "Offline",
 };
 
+const USER_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const MAX_STATUS_MESSAGE_LENGTH = 2000;
 /** What the Teams web app sends for a status message that never expires. */
 const NEVER_EXPIRES = "9999-12-31T00:00:00.000Z";
@@ -37,6 +39,19 @@ export interface PresenceView {
   last_active_at?: string;
 }
 
+export interface PersonPresence extends Omit<PresenceView, "manual_state"> {
+  /** The person as the caller named them. */
+  user: string;
+  user_id?: string;
+  display_name?: string;
+}
+
+export interface PeoplePresence {
+  people: PersonPresence[];
+  /** Whoever Teams has no account or no visible presence for. */
+  not_found: string[];
+}
+
 export interface SetPresenceOptions {
   state?: PresenceState;
   message?: string;
@@ -45,6 +60,8 @@ export interface SetPresenceOptions {
 
 interface RawPresenceEntry {
   mri?: string;
+  /** 20000 when found; an unknown user still gets an "Offline" presence, with 40401. */
+  status?: number;
   presence?: {
     availability?: string;
     activity?: string;
@@ -60,11 +77,16 @@ function finiteExpiry(expiry?: string): string | undefined {
 }
 
 export function parsePresence(body: unknown, mri: string, now = Date.now()): PresenceView {
+  const view = findPresence(body, mri, now);
+  if (!view) throw new Error("Teams did not return your presence");
+  return view;
+}
+
+function findPresence(body: unknown, mri: string, now = Date.now()): PresenceView | null {
   const entries = Array.isArray(body) ? (body as RawPresenceEntry[]) : [];
-  const presence = entries.find((e) => e?.mri?.toLowerCase() === mri.toLowerCase())?.presence;
-  if (!presence?.availability) {
-    throw new Error("Teams did not return your presence");
-  }
+  const entry = entries.find((e) => e?.mri?.toLowerCase() === mri.toLowerCase());
+  const presence = entry?.presence;
+  if (!presence?.availability || (entry?.status ?? 0) >= 40000) return null;
 
   const view: PresenceView = {
     availability: presence.availability,
@@ -101,19 +123,66 @@ export function statusMessageHtml(text: string): string {
 }
 
 export class PresenceClient {
-  constructor(private readonly session: TeamsSession) {}
+  private readonly graph: GraphClient;
+
+  constructor(private readonly session: TeamsSession) {
+    this.graph = new GraphClient(session);
+  }
 
   async get(): Promise<PresenceView> {
     // The token's own oid, not the cached account's: in a guest tenant the two differ.
     const oid = decodeJwtClaims(await this.session.getToken(SCOPES.presence))?.oid;
     if (!oid) throw new Error("Could not determine your user id from the presence token");
     const mri = `8:orgid:${oid}`;
+    return parsePresence(await this.fetchPresence([mri]), mri);
+  }
+
+  /** Takes emails, user IDs and MRIs. */
+  async getPeople(users: string[]): Promise<PeoplePresence> {
+    const wanted = [...new Set(users.map((u) => u.trim()))];
+    const invalid = wanted.find((u) => !USER_ID.test(u) && !u.startsWith("8:") && !u.includes("@"));
+    if (invalid !== undefined) {
+      throw new Error(
+        `"${invalid}" is not an email or user ID. Find one with \`teams search "<name>" --scope people\`.`,
+      );
+    }
+    const resolved = await Promise.all(
+      wanted.map(async (user) => {
+        if (user.startsWith("8:")) return { user, mri: user };
+        if (USER_ID.test(user)) return { user, mri: `8:orgid:${user}` };
+        const found = await this.graph.userByAddress(user);
+        return found ? { user, mri: `8:orgid:${found.id}`, name: found.displayName } : { user };
+      }),
+    );
+
+    const mris = [...new Set(resolved.flatMap((r) => (r.mri ? [r.mri] : [])))];
+    const body = mris.length > 0 ? await this.fetchPresence(mris) : [];
+    const result: PeoplePresence = { people: [], not_found: [] };
+    for (const { user, mri, name } of resolved) {
+      const view = mri ? findPresence(body, mri) : null;
+      if (!mri || !view) {
+        result.not_found.push(user);
+        continue;
+      }
+      // Teams doesn't say whether a colleague's state was set by hand.
+      const { manual_state: _, ...visible } = view;
+      result.people.push({
+        user,
+        ...(mri.startsWith("8:orgid:") ? { user_id: mri.slice("8:orgid:".length) } : {}),
+        ...(name ? { display_name: name } : {}),
+        ...visible,
+      });
+    }
+    return result;
+  }
+
+  private async fetchPresence(mris: string[]): Promise<unknown> {
     const res = await this.session.request(`${PRESENCE}/v1/presence/getpresence/`, SCOPES.presence, {
       method: "POST",
-      body: [{ mri }],
+      body: mris.map((mri) => ({ mri })),
       idempotent: true,
     });
-    return parsePresence(res.body, mri);
+    return res.body;
   }
 
   async set(opts: SetPresenceOptions): Promise<void> {

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { PresenceClient, parsePresence, statusMessageHtml } from "../src/api/presence";
 import type { ApiRequestOptions, TeamsSession } from "../src/auth/session";
 import { parsePresenceState } from "../src/cli-options";
-import { formatPresence } from "../src/format";
+import { formatPeoplePresence, formatPresence } from "../src/format";
 
 const MRI = "8:orgid:00000000-0000-0000-0000-000000000001";
 const NOW = Date.parse("2026-12-17T12:00:00Z");
@@ -124,6 +124,72 @@ describe("presence requests", () => {
     await expect(client.set({ state: "busy", message: "  " })).rejects.toThrow("empty");
     await expect(client.set({ state: "busy", expiresAt: new Date(0) })).rejects.toThrow("future");
     await expect(client.set({ state: "busy", message: "x".repeat(2000) })).rejects.toThrow("too long");
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("other people's presence", () => {
+  const JANE = "00000000-0000-0000-0000-00000000000a";
+  const GONE = "00000000-0000-0000-0000-00000000000b";
+
+  function peopleSession(calls: string[] = []) {
+    return {
+      request: async (url: string, _scope: unknown, opts: ApiRequestOptions = {}) => {
+        calls.push(url);
+        const body = url.includes("/users?")
+          ? { value: url.includes("jane") ? [{ id: JANE, displayName: "Jane Doe" }] : [] }
+          : (opts.body as Array<{ mri: string }>).map(({ mri }) =>
+              mri.endsWith(GONE)
+                ? { mri, status: 40401, presence: { availability: "Offline", activity: "Offline" } }
+                : {
+                    mri,
+                    status: 20000,
+                    presence: {
+                      availability: "Busy",
+                      activity: "InACall",
+                      note: { message: "<p>Hi</p>", expiry: "9999-12-31T23:59:59.9999999Z" },
+                    },
+                  },
+            );
+        return { status: 200, headers: new Headers(), body, retryAfter: null };
+      },
+    } as unknown as TeamsSession;
+  }
+
+  test("resolves emails and IDs in one lookup and reports unknown people apart", async () => {
+    const calls: string[] = [];
+    const res = await new PresenceClient(peopleSession(calls)).getPeople([
+      "jane@example.com",
+      JANE,
+      GONE,
+      "nobody@example.com",
+    ]);
+    const jane = {
+      user_id: JANE,
+      availability: "Busy",
+      activity: "InACall",
+      out_of_office: false,
+      status_message: { text: "Hi" },
+    };
+    expect(res).toEqual({
+      people: [
+        { user: "jane@example.com", display_name: "Jane Doe", ...jane },
+        { user: JANE, ...jane },
+      ],
+      not_found: [GONE, "nobody@example.com"],
+    });
+    expect(calls.filter((url) => url.includes("getpresence"))).toHaveLength(1);
+    const text = formatPeoplePresence(res);
+    expect(text).toContain("Jane Doe: Busy (InACall)");
+    expect(text).toContain("Not found: ");
+    expect(text).not.toContain("automatic");
+  });
+
+  test("rejects a plain name before looking anything up", async () => {
+    const calls: string[] = [];
+    await expect(new PresenceClient(peopleSession(calls)).getPeople(["Jane"])).rejects.toThrow(
+      "not an email or user ID",
+    );
     expect(calls).toEqual([]);
   });
 });

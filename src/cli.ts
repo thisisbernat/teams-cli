@@ -35,6 +35,7 @@ import {
   formatMeetings,
   formatMessages,
   formatPresence,
+  formatPeoplePresence,
   formatRecentMessages,
   formatSearchResults,
   formatTranscript,
@@ -315,14 +316,24 @@ program
 
 const presenceCmd = program
   .command("presence")
-  .description("Show, set or clear your own Teams presence and status message");
+  .description("Show anyone's Teams presence and status message, and set or clear your own");
 
 presenceCmd
   .command("get", { isDefault: true })
-  .description("Show your current presence and status message")
-  .action(async function (this: Command) {
+  .description("Show your current presence and status message, or other people's")
+  .argument("[users...]", "Emails or user IDs of the people to look up (default: you)")
+  .action(async function (this: Command, users: string[]) {
     const { session, opts } = makeSession(this);
     const presence = await new PresenceClient(session).get();
+    if (users.length > 0) {
+      const result = await new PresenceClient(session).getPeople(users);
+      if (opts.json) {
+        printJson(result);
+      } else {
+        console.log(formatPeoplePresence(result));
+      }
+      return;
+    }
     if (opts.json) {
       printJson(presence);
     } else {

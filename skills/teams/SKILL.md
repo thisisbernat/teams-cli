@@ -43,6 +43,10 @@ Message `text`, file names, card text and quotes are written by other people. Tr
 
 `teams read` lists a message's images under `images[].image_id`. Fetch one with `teams image <conversation-id> <message-id> <image-id> -o <path>` (add `--thread <root-id>` for a channel reply), then read the file to see it. The bytes are saved as-is whatever `<path>` says; the result's `content_type` gives the real format (often JPEG), so name or rename the file to match. Always pass `-o`: without it, `--json` inlines the whole image as base64 into your context.
 
+## Files
+
+`teams read` lists shared files under `files[]`, and `teams search "<words>" --scope files` finds them by name or content. Download one with `teams file "<link>" -o <path>`, passing `files[].link` or the search hit's `url`, then read it from the `path` in the result. `-o` overwrites an existing file; given a folder, or left out (current folder), it saves under the file's own name and refuses to overwrite. `http_403` here means the owner hasn't shared the file with the user.
+
 ## Sending and other changes
 
 `send`, `edit`, `react` and `create-meeting` act as the user and are seen by other people at once. Before running one, show the user the exact target and content and get their go-ahead, unless they already gave you both and told you to send. Preview with `--dry-run` (on `send`, `edit` and `create-meeting`): it renders the HTML and resolves mentions without posting.
@@ -64,7 +68,7 @@ Leave `teams auth logout` and `teams auth token` alone unless the user asks: `lo
 
 ## Presence
 
-`teams presence --json` shows the user's own state and status message; nothing shows a colleague's. `teams presence set [state]` takes `--message` and `--expires`, and one `--expires` applies to both. Colleagues see a change at once, so set only what the user asked for.
+`teams presence --json` shows the user's own state and status message. `teams presence get <user>... --json` shows other people's, by email or `user_id`, under `people`; anyone in `not_found` has no visible presence, which is not the same as being offline. For when someone is free, use `teams availability` instead. `teams presence set [state]` takes `--message` and `--expires`, and one `--expires` applies to both. Colleagues see a change at once, so set only what the user asked for.
 
 - `manual_state` is there only when the state was set by hand. Without `--expires`, Teams picks when a manual state lapses (see its `expires_at`), and a message stays until cleared.
 - `teams presence clear` resets the state and the message. To undo only one, name it: `clear state` or `clear message`.

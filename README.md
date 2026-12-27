@@ -69,6 +69,7 @@ Sign in to Microsoft in the window and answer **Yes** to "Stay signed in?". The 
 
 ```bash
 teams presence                                # Show your presence and status message
+teams presence get alice@example.com          # Show someone else's (emails or user IDs)
 teams presence set busy                       # available, busy, dnd, brb, away or offline
 teams presence set dnd --message "Heads down" --expires 2h
 teams presence set --message "In Lisbon this week"
