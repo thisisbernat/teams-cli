@@ -102,11 +102,14 @@ teams react <conversation-id> <message-id> "👍" [--thread <root-id>]
 teams react <conversation-id> <message-id> "👍" --remove [--thread <root-id>]
 
 teams image <conversation-id> <message-id> <image-id> [-o ./photo.png] [--thread <root-id>]
+teams file <link> [-o ./report.pdf]            # link of a file from `teams read` or `teams search`
 ```
 
 > `teams edit` works only on your own messages. It replaces the text and keeps the quoted reply, files, subject and images (moved after the text).
 
-> When `-o/--output` is omitted on `teams image`, text mode writes `<image-id>.<ext>` into the current working directory, while `--json` returns base64 inline.
+> When `-o/--output` is omitted on `teams image`, text mode writes `<image-id>.<ext>` into the current working directory, while `--json` returns base64 inline. `teams file` always saves to disk, under the file's own name unless `-o` says otherwise, and doesn't overwrite a file you didn't name with `-o`.
+
+> If Teams doesn't confirm a `teams send` or `teams create-meeting`, for example because it timed out, the error code is `unconfirmed`: it may have gone through, so check before repeating it.
 
 ### Realtime Events
 

@@ -1,6 +1,6 @@
 ---
 name: teams
-description: Reads, sends and edits Microsoft Teams messages through the `teams` CLI, and covers chats, channels, unread and recent activity, message search, people lookup, reactions, the user's own presence and status message, meetings, free/busy availability and meeting transcripts. Use when the user mentions Teams, a Teams chat or channel, a message from a colleague, what they missed, a meeting or its transcript, someone's availability, or setting their own Teams status (busy, away, do not disturb).
+description: Reads, sends and edits Microsoft Teams messages through the `teams` CLI, and covers chats, channels, unread and recent activity, message search, people lookup, reactions, shared files, presence and status messages, meetings, free/busy availability and meeting transcripts. Use when the user mentions Teams, a Teams chat or channel, a message from a colleague, what they missed, a meeting or its transcript, someone's availability or whether they are online, a file shared in Teams, or setting their own Teams status (busy, away, do not disturb).
 ---
 
 `teams` talks to Microsoft Teams as the signed-in user, through the same web APIs the Teams web app uses. Flags and arguments for each command are in `teams <command> --help`; this file holds what `--help` doesn't say.
