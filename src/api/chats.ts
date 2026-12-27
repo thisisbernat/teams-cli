@@ -145,7 +145,7 @@ export interface MessageTarget {
 }
 
 export interface DeleteMessageResult
-  extends Pick<MessageView, "images" | "files" | "forwarded"> {
+  extends Pick<MessageView, "subject" | "images" | "files" | "forwarded" | "cards"> {
   conversation_id: string;
   message_id: string;
   dry_run?: boolean;
@@ -1423,14 +1423,16 @@ export class ChatsClient {
     if (props.deletetime) {
       throw new Error(`Cannot delete message ${messageId}: it is already deleted.`);
     }
-    const { text, images, files, forwarded } = parseChatsvcMessage(raw);
+    const { text, subject, images, files, forwarded, cards } = parseChatsvcMessage(raw);
     const result: DeleteMessageResult = {
       conversation_id: conversationId,
       message_id: messageId,
       previous_text: text,
+      ...(subject ? { subject } : {}),
       ...(images ? { images } : {}),
       ...(files ? { files } : {}),
       ...(forwarded ? { forwarded } : {}),
+      ...(cards ? { cards } : {}),
     };
     if (target.dryRun) return { ...result, dry_run: true };
     await this.session.request(`${url}?behavior=softDelete`, SCOPES.ic3, { method: "DELETE" });
