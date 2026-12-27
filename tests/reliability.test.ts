@@ -1427,6 +1427,8 @@ describe("ChatsClient.editMessage", () => {
   function setup(original: Record<string, unknown>) {
     const session = new TeamsSession({ configDir: makeTempDir() });
     session.getRegion = async () => "emea";
+    session.getToken = async () =>
+      `x.${Buffer.from(JSON.stringify({ oid: "me-1" })).toString("base64url")}.x`;
     session.store.updateAccount({ userId: "me-1", displayName: "Me" });
     const puts: Array<{ url: string; body: Record<string, any> }> = [];
     session.request = (async (url: string, _scope: unknown, init?: { method?: string; body?: any }) => {

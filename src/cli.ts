@@ -716,7 +716,10 @@ program
     }
     const label = result.dry_run ? style.yellow("Dry run (not deleted):") : style.green("Deleted");
     console.log(`${label} ${style.cyan(result.conversation_id)} ${style.dim(`#${result.message_id}`)}`);
-    console.log(`  text: ${sanitizeInlineText(result.previous_text)}`);
+    console.log(`  text: ${sanitizeInlineText(result.previous_text) || "(none)"}`);
+    if (result.images) console.log(`  images: ${result.images.length}`);
+    for (const file of result.files ?? []) console.log(`  file: ${sanitizeInlineText(file.name)}`);
+    for (const fwd of result.forwarded ?? []) console.log(`  forwarded: ${sanitizeInlineText(fwd.text)}`);
   });
 
 program

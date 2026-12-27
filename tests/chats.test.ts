@@ -28,7 +28,7 @@ function setup(respond: (call: Call) => unknown) {
   }) as TeamsSession["request"];
   const client = new ChatsClient(session);
   client.getChatAggregatorInfo = async () => ({ members: [] });
-  return { client, writes };
+  return { client, session, writes };
 }
 
 afterEach(() => {
@@ -52,7 +52,7 @@ describe("deleting and restoring messages", () => {
         messagetype: "RichText/Html",
         ...original,
         content: deleted ? "" : "<p>oops</p>",
-        properties: deleted ? { deletetime: 1700000002000 } : {},
+        properties: deleted ? { deletetime: 1700000002000 } : (original.properties ?? {}),
       };
     });
   }
@@ -66,6 +66,22 @@ describe("deleting and restoring messages", () => {
       ["DELETE", "1700000001000?behavior=softDelete", undefined],
       ["DELETE", "1700000001000/properties?name=deletetime", { deletetime: null }],
     ]);
+  });
+
+  test("returns the files of a message, which may have no text", async () => {
+    const { client } = messageSetup({
+      messagetype: "RichText/Html",
+      properties: { files: '[{"fileName":"report.pdf","objectUrl":"https://x.sharepoint.com/report.pdf"}]' },
+    });
+    expect(await client.deleteMessage({ ...target, dryRun: true })).toMatchObject({
+      files: [{ name: "report.pdf" }],
+    });
+  });
+
+  test("recognizes your messages in a guest tenant, where your user ID differs", async () => {
+    const { client, session } = messageSetup();
+    session.store.updateAccount({ userId: JANE });
+    expect(await client.deleteMessage(target)).toMatchObject({ previous_text: "oops" });
   });
 
   test("addresses a channel reply through its thread", async () => {
@@ -104,11 +120,11 @@ describe("deleting and restoring messages", () => {
 describe("sending to a person", () => {
   const jane = { id: JANE, displayName: "Jane Doe", mail: "jane@example.com" };
 
-  function personSetup(opts: { user?: object | null; chat?: boolean; creates?: boolean } = {}) {
+  function personSetup(opts: { user?: object | null; others?: object[]; chat?: boolean; creates?: boolean } = {}) {
     const { user = jane, creates = true } = opts;
     let chat = opts.chat ?? false;
     return setup(({ method, url }) => {
-      if (url.includes("/v1.0/users?")) return { value: user ? [user] : [] };
+      if (url.includes("/v1.0/users?")) return { value: user ? [user, ...(opts.others ?? [])] : [] };
       if (url.includes("/v1.0/users/")) {
         if (!user) throw new TeamsApiError(404, url, null);
         return user;
@@ -186,6 +202,14 @@ describe("sending to a person", () => {
       await expect(client.sendToPerson(message)).rejects.toThrow(error);
       expect(writes).toEqual([]);
     }
+  });
+
+  test("refuses an email that matches several people", async () => {
+    const { client, writes } = personSetup({ others: [{ id: ME, displayName: "Jane Roe" }] });
+    await expect(client.sendToPerson({ to: "jane@example.com", text: "Hi" })).rejects.toThrow(
+      `Several people match "jane@example.com": Jane Doe (${JANE}), Jane Roe (${ME})`,
+    );
+    expect(writes).toEqual([]);
   });
 
   test("sends nothing when Teams doesn't create the chat", async () => {
