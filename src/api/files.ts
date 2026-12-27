@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, renameSync, rmSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, renameSync, rmSync, statSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { scope } from "../auth/scopes";
@@ -37,20 +37,36 @@ export function safeFileName(name: string): string {
   );
 }
 
-/** An explicit file path may be overwritten; a name taken from the message never overwrites. */
-function resolveTarget(output: string | undefined, name: string): string {
+interface Target {
+  path: string;
+  /** An explicit file path may be overwritten; a name taken from the message never overwrites. */
+  overwrite: boolean;
+}
+
+function alreadyExists(path: string): Error {
+  return new Error(`${path} already exists. Pass --output with a file path to choose where to save.`);
+}
+
+function resolveTarget(output: string | undefined, name: string): Target {
   const isFolder = output === undefined || (existsSync(output) && statSync(output).isDirectory());
-  if (!isFolder) return output;
-  const target = join(output ?? ".", safeFileName(name));
-  if (existsSync(target)) {
-    throw new Error(`${target} already exists. Pass --output with a file path to choose where to save.`);
+  if (!isFolder) return { path: output, overwrite: true };
+  const path = join(output ?? ".", safeFileName(name));
+  if (existsSync(path)) throw alreadyExists(path);
+  return { path, overwrite: false };
+}
+
+/** Takes the name with an empty file, failing if one appeared there during the download. */
+function claim(path: string): void {
+  try {
+    closeSync(openSync(path, "wx"));
+  } catch (err) {
+    throw (err as { code?: unknown }).code === "EEXIST" ? alreadyExists(path) : err;
   }
-  return target;
 }
 
 /** Writes beside the target and renames, so a failed download never leaves a partial file there. */
-async function saveBody(res: Response, target: string, onProgress: () => void): Promise<number> {
-  const temp = join(dirname(target), `.${basename(target).slice(0, 100)}.${randomUUID()}.part`);
+async function saveBody(res: Response, target: Target, onProgress: () => void): Promise<number> {
+  const temp = join(dirname(target.path), `.${basename(target.path).slice(0, 100)}.${randomUUID()}.part`);
   try {
     let bytes = 0;
     const file = await open(temp, "wx");
@@ -65,7 +81,8 @@ async function saveBody(res: Response, target: string, onProgress: () => void): 
     } finally {
       await file.close();
     }
-    renameSync(temp, target);
+    if (!target.overwrite) claim(target.path);
+    renameSync(temp, target.path);
     return bytes;
   } catch (err) {
     rmSync(temp, { force: true });
@@ -116,7 +133,7 @@ export class FilesClient {
       const bytes = await saveBody(res, target, onProgress);
       return {
         name: item.name,
-        path: target,
+        path: target.path,
         bytes,
         ...(item.file?.mimeType ? { content_type: item.file.mimeType } : {}),
       };
