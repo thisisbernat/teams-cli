@@ -1731,8 +1731,9 @@ describe("unconfirmed writes", () => {
 
   test("a write that certainly failed keeps its own error", async () => {
     expect(await post(() => new Response("", { status: 403 }), "x")).toBeInstanceOf(TeamsApiError);
-    expect(await post(fail("ECONNREFUSED"), "x")).toMatchObject({ code: "ECONNREFUSED" });
-    expect(await post(fail("ENOTFOUND"), "x")).toMatchObject({ code: "ENOTFOUND" });
+    for (const code of ["ECONNREFUSED", "ENOTFOUND", "EHOSTUNREACH", "ENETUNREACH"]) {
+      expect(await post(fail(code), "x")).toMatchObject({ code });
+    }
     expect(await post(() => new Response("", { status: 503 }))).toBeInstanceOf(TeamsApiError);
   });
 });
