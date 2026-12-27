@@ -286,6 +286,17 @@ function escapeRegex(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+export function extractAttr(tag: string, name: string): string | undefined {
+  const re = new RegExp(`\\b${name}\\s*=\\s*"([^"]*)"`, "i");
+  const match = tag.match(re);
+  return match?.[1] !== undefined ? unescapeHtml(match[1]) : undefined;
+}
+
+export function isEmojiSprite(tag: string): boolean {
+  const itemType = (extractAttr(tag, "itemtype") ?? "").toLowerCase();
+  return itemType.includes("emoji") || (extractAttr(tag, "src") ?? "").includes("/emoticons/");
+}
+
 /**
  * Strips Teams HTML into readable plain text with preserved line breaks.
  */
@@ -296,8 +307,11 @@ export function htmlToReadableText(html: string): string {
   text = text.replace(/<br\s*\/?>/gi, "\n");
   text = text.replace(/<\/(p|div|li|tr|h[1-6]|blockquote|pre)>/gi, "\n");
   text = text.replace(/<li[^>]*>/gi, "• ");
-  // Replace inline emoji/img tags with alt text if non-image-placeholder
+  // Teams sends its own emoji as images, with the character in the alt text
   text = text.replace(/<emoji[^>]*\balt="([^"]*)"[^>]*>.*?<\/emoji>/gi, "$1");
+  text = text.replace(/<img\b[^>]*>/gi, (tag) =>
+    isEmojiSprite(tag) ? escapeHtml(extractAttr(tag, "alt") ?? "") : tag,
+  );
   // Remove all remaining tags
   text = text.replace(/<[^>]+>/g, "");
   text = unescapeHtml(text);

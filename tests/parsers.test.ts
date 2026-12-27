@@ -61,6 +61,14 @@ describe("markdown and mentions", () => {
     expect(htmlToReadableText("<p>Line 1</p><p>Line 2 &amp; more</p>")).toBe("Line 1\nLine 2 & more");
   });
 
+  test("keeps the emoji that Teams sends as images", () => {
+    const emoji = (alt: string) =>
+      `<span title="Smile" type="(smile)"><img itemscope itemtype="http://schema.skype.com/Emoji" itemid="smile" src="https://x/smile" alt="${alt}"></span>`;
+    const photo = '<img itemtype="http://schema.skype.com/AMSImage" src="https://x/1" alt="photo">';
+    expect(htmlToReadableText(`<p>${emoji("🙂")}</p>`)).toBe("🙂");
+    expect(htmlToReadableText(`<p>Great ${emoji("🙂")} ${emoji("&lt;3")}</p>${photo}`)).toBe("Great 🙂 <3");
+  });
+
   test("unescapeHtml ignores out-of-range and surrogate numeric entities without throwing", () => {
     expect(unescapeHtml("ok &#128640; &#x1F680;")).toBe("ok 🚀 🚀");
     expect(unescapeHtml("bad &#1114112; &#x110000; &#55296; &#99999999999999999;")).toBe(
