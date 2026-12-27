@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, openSync, renameSync, rmSync, statSync } from "node:fs";
 import { open } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { scope } from "../auth/scopes";
 import { TeamsApiError, type TeamsSession } from "../auth/session";
 import { shareIdForUrl } from "./transcripts";
@@ -66,7 +66,7 @@ function claim(path: string): void {
 
 /** Writes beside the target and renames, so a failed download never leaves a partial file there. */
 async function saveBody(res: Response, target: Target, onProgress: () => void): Promise<number> {
-  const temp = join(dirname(target.path), `.${basename(target.path).slice(0, 100)}.${randomUUID()}.part`);
+  const temp = join(dirname(target.path), `.${randomUUID()}.part`);
   try {
     let bytes = 0;
     const file = await open(temp, "wx");
