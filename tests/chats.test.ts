@@ -78,6 +78,16 @@ describe("deleting and restoring messages", () => {
     });
   });
 
+  test("returns the subject and cards of a message", async () => {
+    const { client } = messageSetup({
+      properties: { subject: "Weekly Sync", cards: '[{"content":{"title":"Build passed"}}]' },
+    });
+    expect(await client.deleteMessage(target)).toMatchObject({
+      subject: "Weekly Sync",
+      cards: ["Build passed"],
+    });
+  });
+
   test("recognizes your messages in a guest tenant, where your user ID differs", async () => {
     const { client, session } = messageSetup();
     session.store.updateAccount({ userId: JANE });
