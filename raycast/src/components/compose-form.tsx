@@ -39,7 +39,10 @@ export function ComposeForm(props: {
         pop();
       } catch (error) {
         toast.style = Toast.Style.Failure;
-        if (error instanceof TeamsError && error.code === "timeout") {
+        if (
+          error instanceof TeamsError &&
+          (error.code === "timeout" || error.code === "unconfirmed")
+        ) {
           toast.title = "No answer from Teams";
           toast.message = "It may have been sent: check the chat before trying again";
         } else {

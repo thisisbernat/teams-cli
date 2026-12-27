@@ -1,5 +1,11 @@
 export type TeamsErrorCode =
-  "not_installed" | "timeout" | "auth_required" | "invalid_arguments" | "error" | `http_${number}`;
+  | "not_installed"
+  | "timeout"
+  | "unconfirmed"
+  | "auth_required"
+  | "invalid_arguments"
+  | "error"
+  | `http_${number}`;
 
 export class TeamsError extends Error {
   constructor(
