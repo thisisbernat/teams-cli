@@ -1,7 +1,7 @@
 import { PRESENCE, SCOPES } from "../auth/scopes";
 import type { TeamsSession } from "../auth/session";
 import { decodeJwtClaims } from "../auth/store";
-import { GraphClient } from "./graph";
+import { GraphClient, isUserId } from "./graph";
 import { escapeHtml, htmlToReadableText } from "./markdown";
 
 export const PRESENCE_STATES = [
@@ -24,7 +24,6 @@ const WIRE_AVAILABILITY: Record<PresenceState, string> = {
   offline: "Offline",
 };
 
-const USER_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const MAX_STATUS_MESSAGE_LENGTH = 2000;
 /** What the Teams web app sends for a status message that never expires. */
 const NEVER_EXPIRES = "9999-12-31T00:00:00.000Z";
@@ -140,7 +139,7 @@ export class PresenceClient {
   /** Takes emails, user IDs and MRIs. */
   async getPeople(users: string[]): Promise<PeoplePresence> {
     const wanted = [...new Set(users.map((u) => u.trim()))];
-    const invalid = wanted.find((u) => !USER_ID.test(u) && !u.startsWith("8:") && !u.includes("@"));
+    const invalid = wanted.find((u) => !isUserId(u) && !u.startsWith("8:") && !u.includes("@"));
     if (invalid !== undefined) {
       throw new Error(
         `"${invalid}" is not an email or user ID. Find one with \`teams search "<name>" --scope people\`.`,
@@ -149,7 +148,7 @@ export class PresenceClient {
     const resolved = await Promise.all(
       wanted.map(async (user) => {
         if (user.startsWith("8:")) return { user, mri: user };
-        if (USER_ID.test(user)) return { user, mri: `8:orgid:${user}` };
+        if (isUserId(user)) return { user, mri: `8:orgid:${user}` };
         const found = await this.graph.userByAddress(user);
         return found ? { user, mri: `8:orgid:${found.id}`, name: found.displayName } : { user };
       }),
