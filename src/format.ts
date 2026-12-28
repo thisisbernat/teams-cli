@@ -11,6 +11,7 @@ import type { PeoplePresence, PresenceView } from "./api/presence";
 import type { WatchEvent } from "./api/realtime";
 import type { SearchResults } from "./api/search";
 import type { MeetingTranscript } from "./api/transcripts";
+import { selectFields } from "./select";
 
 const useColor = Boolean(process.stdout.isTTY) && !process.env.NO_COLOR;
 
@@ -24,8 +25,10 @@ export const style = {
   magenta: (s: string) => (useColor ? `\x1b[35m${s}\x1b[0m` : s),
 };
 
-export function printJson(value: unknown): void {
-  console.log(JSON.stringify(value, null, 2));
+/** Indented for a person at a terminal, on one line for scripts and agents. */
+export function printJson(value: unknown, select?: string[]): void {
+  const shown = select ? selectFields(value, select, (msg) => console.error(`warning: ${msg}`)) : value;
+  console.log(JSON.stringify(shown, null, process.stdout.isTTY ? 2 : undefined));
 }
 
 /**

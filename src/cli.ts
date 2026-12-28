@@ -47,6 +47,7 @@ import {
   sanitizeInlineText,
   style,
 } from "./format";
+import { selectOption } from "./select";
 
 interface GlobalOptions {
   json?: boolean;
@@ -55,10 +56,13 @@ interface GlobalOptions {
   browser?: string;
   profile?: string;
   verbose?: boolean;
+  /** Only on commands that change nothing, since a field that is not there makes them fail. */
+  select?: string[];
 }
 
 function makeSession(cmd: Command): { session: TeamsSession; opts: GlobalOptions } {
   const opts = cmd.optsWithGlobals<GlobalOptions>();
+  if (opts.select && !opts.json) cmd.error("--select only works together with --json");
   const session = new TeamsSession({
     endpoint: opts.endpoint,
     browserPath: opts.browser,
@@ -299,11 +303,12 @@ authCmd
 program
   .command("me")
   .description("Show the currently signed-in Microsoft Teams user")
+  .addOption(selectOption("id,mail"))
   .action(async function (this: Command) {
     const { session, opts } = makeSession(this);
     const me = await new GraphClient(session).me();
     if (opts.json) {
-      printJson(me);
+      printJson(me, opts.select);
     } else {
       console.log(
         `${style.bold(sanitizeInlineText(me.displayName || "(no name)"))} ${style.dim(`(${sanitizeInlineText(me.id)})`)}`,
@@ -324,12 +329,13 @@ presenceCmd
   .command("get", { isDefault: true })
   .description("Show your current presence and status message, or other people's")
   .argument("[users...]", "Emails or user IDs of the people to look up (default: you)")
+  .addOption(selectOption("availability"))
   .action(async function (this: Command, users: string[]) {
     const { session, opts } = makeSession(this);
     if (users.length > 0) {
       const result = await new PresenceClient(session).getPeople(users);
       if (opts.json) {
-        printJson(result);
+        printJson(result, opts.select);
       } else {
         console.log(formatPeoplePresence(result));
       }
@@ -337,7 +343,7 @@ presenceCmd
     }
     const presence = await new PresenceClient(session).get();
     if (opts.json) {
-      printJson(presence);
+      printJson(presence, opts.select);
     } else {
       console.log(formatPresence(presence));
     }
@@ -393,6 +399,7 @@ program
   .description("List Teams chats (1:1, group, and meeting chats), newest activity first")
   .option("-l, --limit <n>", "Maximum number of chats (1-200)", parseIntOption(1, 200), 50)
   .option("--unread", "Only show unread chats")
+  .addOption(selectOption("id,title,unread"))
   .action(async function (this: Command, cmdOpts: { limit: number; unread?: boolean }) {
     const { session, opts } = makeSession(this);
     const chats = await new ChatsClient(session).listChats({
@@ -400,7 +407,7 @@ program
       unreadOnly: cmdOpts.unread,
     });
     if (opts.json) {
-      printJson({ chats });
+      printJson({ chats }, opts.select);
     } else {
       console.log(formatChats(chats));
     }
@@ -410,13 +417,14 @@ program
   .command("channels")
   .description("List joined Teams channels")
   .option("--team <name-or-id>", "Filter by team name substring or team id")
+  .addOption(selectOption("id,team,channel"))
   .action(async function (this: Command, cmdOpts: { team?: string }) {
     const { session, opts } = makeSession(this);
     const channels = await new ChatsClient(session).listChannels({
       teamFilter: cmdOpts.team,
     });
     if (opts.json) {
-      printJson({ channels });
+      printJson({ channels }, opts.select);
     } else {
       console.log(formatChannels(channels));
     }
@@ -431,6 +439,7 @@ program
   .option("-l, --limit <n>", "Number of messages to return (1-200)", parseIntOption(1, 200), 30)
   .option("--before <message-id>", "Return only messages older than this message ID")
   .option("--thread <root-id>", "Read one channel thread (root message ID)")
+  .addOption(selectOption("message_id,sender,text"))
   .action(async function (
     this: Command,
     conversationId: string,
@@ -444,7 +453,7 @@ program
       threadRootId: cmdOpts.thread,
     });
     if (opts.json) {
-      printJson(result);
+      printJson(result, opts.select);
     } else {
       console.log(formatMessages(result.messages));
     }
@@ -458,6 +467,7 @@ program
   .option("--unread", "Only include unread conversations")
   .option("--kind <kinds>", "Comma-separated kinds: chat,channel,meeting", parseRecentKinds)
   .option("--cursor <cursor>", "Pagination cursor from a previous call")
+  .addOption(selectOption("conversation_id,sender,text"))
   .action(async function (
     this: Command,
     cmdOpts: { since: string; limit: number; unread?: boolean; kind?: RecentKind[]; cursor?: string },
@@ -471,7 +481,7 @@ program
       cursor: cmdOpts.cursor,
     });
     if (opts.json) {
-      printJson(result);
+      printJson(result, opts.select);
     } else {
       console.log(
         formatRecentMessages(
@@ -503,6 +513,7 @@ program
   .option("--has-attachment", "Only messages with attachments")
   .option("-l, --limit <n>", "Maximum results (1-100)", parseIntOption(1, 100), 20)
   .option("--offset <n>", "Result offset for pagination", parseIntOption(0), 0)
+  .addOption(selectOption("conversation_id,message_id,snippet"))
   .action(async function (
     this: Command,
     query: string,
@@ -528,7 +539,7 @@ program
       offset: cmdOpts.offset,
     });
     if (opts.json) {
-      printJson(result);
+      printJson(result, opts.select);
     } else {
       console.log(formatSearchResults(result));
     }
@@ -913,6 +924,7 @@ program
   .option("--start <iso>", "Window start (ISO 8601; defaults to start of today UTC)")
   .option("--end <iso>", "Window end (ISO 8601; defaults to start + --days)")
   .option("--days <n>", "Number of days from start when --end is omitted (1-62)", parseIntOption(1, 62), 7)
+  .addOption(selectOption("title,start,join_url"))
   .action(async function (
     this: Command,
     cmdOpts: { start?: string; end?: string; days: number },
@@ -941,7 +953,7 @@ program
 
     const meetings = await new CalendarClient(session).listMeetings({ start, end });
     if (opts.json) {
-      printJson({ meetings });
+      printJson({ meetings }, opts.select);
     } else {
       console.log(formatMeetings(meetings));
     }
@@ -953,6 +965,7 @@ program
   .argument("<emails...>", "Attendee email addresses (up to 20)")
   .requiredOption("--start <iso>", "Window start (ISO 8601)")
   .requiredOption("--end <iso>", "Window end (ISO 8601, at most 14 days after start)")
+  .addOption(selectOption("email,busy"))
   .action(async function (
     this: Command,
     emails: string[],
@@ -965,7 +978,7 @@ program
       end: parseSinceOrDate(cmdOpts.end, "future"),
     });
     if (opts.json) {
-      printJson({ people });
+      printJson({ people }, opts.select);
     } else {
       console.log(formatAvailability(people));
     }
@@ -1016,11 +1029,12 @@ program
   .command("transcript")
   .description("Fetch the recording transcript of a meeting by its meeting_chat_id")
   .argument("<meeting-chat-id>", "Meeting chat ID (from `teams meetings` or `teams chats`)")
+  .addOption(selectOption("speaker,text"))
   .action(async function (this: Command, meetingChatId: string) {
     const { session, opts } = makeSession(this);
     const transcript = await new TranscriptsClient(session).getTranscript(meetingChatId);
     if (opts.json) {
-      printJson(transcript);
+      printJson(transcript, opts.select);
     } else {
       console.log(formatTranscript(transcript));
     }

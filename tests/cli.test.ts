@@ -151,4 +151,20 @@ describe("CLI argument validation and exit codes", () => {
     expect(err.error).toBe("invalid_arguments");
     expect(err.message).toContain(message);
   });
+
+  test("--select is refused without --json, and on commands that change something", () => {
+    const noJson = runCli(["chats", "--select", "id"]);
+    expect(noJson.exitCode).toBe(1);
+    expect(noJson.stderr).toContain("only works together with --json");
+
+    const send = runCli(["send", "19:x@thread.v2", "hi", "--select", "message_id", "--json"]);
+    expect(send.exitCode).toBe(1);
+    expect(JSON.parse(send.stderr).error).toBe("invalid_arguments");
+  });
+
+  test("--json prints one line when piped", () => {
+    const { stdout } = runCli(["auth", "status", "--json"]);
+    expect(stdout.trimEnd().split("\n")).toHaveLength(1);
+    expect(JSON.parse(stdout)).toHaveProperty("has_profile");
+  });
 });

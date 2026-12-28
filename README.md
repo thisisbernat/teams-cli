@@ -40,6 +40,12 @@ bun run src/cli.ts --help
 
 Every command supports `--json` for scripts and coding agents, plus `--tenant <id>` (guest orgs), `--endpoint <url>` (connect to an existing Chrome debug port), `--browser <path>`, `--profile <dir>`, and `-v/--verbose`.
 
+Commands that only read also take `--select <fields>` with `--json`, to keep just the fields you need:
+
+```bash
+teams chats --json --select id,title,unread
+```
+
 ### Authentication & Identity
 
 ```bash

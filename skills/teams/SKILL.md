@@ -9,6 +9,8 @@ description: Reads, sends, edits and deletes Microsoft Teams messages through th
 
 Pass `--json` on every call. It works before or after the subcommand, and the JSON field names are the ones this file quotes. Text mode is for humans: it colours, truncates and drops fields.
 
+Commands that only read also take `--select <fields>` after the subcommand, which keeps just the fields you need: `teams chats --json --select id,title,unread`. Use it on long lists, which otherwise cost thousands of tokens. Dots reach nested fields (`images.image_id`). Lists of records are narrowed, and a list with none of the fields is left out; the counts and cursors around them stay, and so does `failed_conversations`. If no field matches, the command fails with `invalid_arguments` and names the ones that exist. If only some match, a warning on stderr names the others, which may just be absent from these results.
+
 On failure the exit code is 1 and stderr carries one JSON line, `{"error": "<code>", "message": "..."}`:
 
 - `auth_required`: the session can't be refreshed silently. Signing in needs the human: `teams auth login` opens a visible browser window and waits up to five minutes for them. Tell the user to run it (or, if they ask you to, start it in the background and tell them a window is waiting), then retry the command. On a machine without a screen that can't work: have the user run `teams auth login --host <this machine's SSH host>` on a computer that has one and can reach this machine over SSH.
