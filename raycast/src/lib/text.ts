@@ -14,6 +14,12 @@ export function oneLine(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
+/** "InAMeeting" becomes "In a meeting". */
+export function activityLabel(activity: string): string {
+  const words = activity.replace(/(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/g, " ");
+  return words.charAt(0) + words.slice(1).toLowerCase();
+}
+
 /** What to show for a message in a single row, including ones that carry no text. */
 export function messageSummary(message: Message): string {
   const text = oneLine([message.subject, message.text].filter(Boolean).join(" — "));

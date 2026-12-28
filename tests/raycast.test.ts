@@ -1,14 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { parseTeamsError } from "../raycast/src/lib/errors";
-import { chatLink, desktopLink, isWebLink, messageLink } from "../raycast/src/lib/links";
-import { escapeMarkdown, messageMarkdown, messageSummary } from "../raycast/src/lib/text";
+import { chatLink, desktopLink, isWebLink, messageLink, personChatLink } from "../raycast/src/lib/links";
+import { activityLabel, escapeMarkdown, messageMarkdown, messageSummary } from "../raycast/src/lib/text";
 import { expiresArg, groupMeetings, todayWindow } from "../raycast/src/lib/time";
 import type * as Ext from "../raycast/src/lib/types";
 import type { MeetingItem } from "../src/api/calendar";
 import type { ChannelSummary, ChatSummary } from "../src/api/chats";
 import type { MessageView } from "../src/api/message-parser";
-import type { PresenceView } from "../src/api/presence";
-import type { SearchMessageHit } from "../src/api/search";
+import type { GraphUser } from "../src/api/graph";
+import type { PersonPresence, PresenceView } from "../src/api/presence";
+import type { SearchMessageHit, SearchPersonHit } from "../src/api/search";
 
 // Compile-time only: `bun run typecheck` fails here when a change to the CLI's JSON output
 // breaks what the Raycast extension reads.
@@ -20,6 +21,9 @@ type _Contract = [
   Reads<Ext.SearchHit, SearchMessageHit>,
   Reads<Ext.Meeting, MeetingItem>,
   Reads<Ext.Presence, PresenceView>,
+  Reads<Ext.Person, SearchPersonHit>,
+  Reads<Ext.PersonPresence, PersonPresence>,
+  Reads<Ext.Me, GraphUser>,
 ];
 
 describe("raycast extension helpers", () => {
@@ -28,6 +32,20 @@ describe("raycast extension helpers", () => {
     expect(err.code).toBe("auth_required");
     expect(err.message).toBe("Sign in");
     expect(parseTeamsError("boom").message).toBe("boom");
+  });
+
+  test("tells a teams-cli too old for a command from other bad arguments", () => {
+    const code = (message: string) =>
+      parseTeamsError(JSON.stringify({ error: "invalid_arguments", message })).code;
+    expect(code("unknown command 'delete'")).toBe("outdated");
+    expect(code("unknown option '--to=x'")).toBe("outdated");
+    expect(code("too many arguments for 'get'. Expected 0 arguments but got 1.")).toBe("outdated");
+    expect(code("Message text is empty")).toBe("invalid_arguments");
+  });
+
+  test("spells out Teams activities", () => {
+    expect(activityLabel("InAMeeting")).toBe("In a meeting");
+    expect(activityLabel("Available")).toBe("Available");
   });
 
   test("builds chat and channel links and hands only deep links to the desktop app", () => {
@@ -39,6 +57,7 @@ describe("raycast extension helpers", () => {
       messageLink({ conversationId: "19:c", messageId: "2", isChannel: true, rootMessageId: "1" }),
     ).toEndWith("/2?parentMessageId=1");
     expect(desktopLink(chatLink("19:a"))).toBe("msteams:/l/chat/19%3Aa/0");
+    expect(personChatLink("a+b@x.com")).toEndWith("/l/chat/0/0?users=a%2Bb%40x.com");
     expect(desktopLink("https://zoom.us/j/1")).toBe("https://zoom.us/j/1");
     expect(desktopLink("https://teams.microsoft.com.evil.example/l/x")).toStartWith("https://");
     expect(isWebLink("file:///etc/passwd")).toBe(false);

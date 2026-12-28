@@ -4,6 +4,10 @@ export function chatLink(conversationId: string): string {
   return `${TEAMS_WEB}/l/chat/${encodeURIComponent(conversationId)}/0`;
 }
 
+export function personChatLink(email: string): string {
+  return `${TEAMS_WEB}/l/chat/0/0?users=${encodeURIComponent(email)}`;
+}
+
 export function messageLink(opts: {
   conversationId: string;
   messageId: string;

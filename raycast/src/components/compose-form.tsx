@@ -2,7 +2,7 @@ import { Action, ActionPanel, Form, Icon, showToast, Toast, useNavigation } from
 import { FormValidation, useForm } from "@raycast/utils";
 import { useRef } from "react";
 import { TeamsError } from "../lib/errors";
-import { sendMessage } from "../lib/teams";
+import { sendMessage, type Recipient } from "../lib/teams";
 import { oneLine } from "../lib/text";
 
 export interface ReplyTarget {
@@ -12,8 +12,9 @@ export interface ReplyTarget {
 }
 
 export function ComposeForm(props: {
-  conversationId: string;
-  conversationName: string;
+  to: Recipient;
+  /** The conversation or person, as shown to the user. */
+  name: string;
   replyTo?: ReplyTarget;
   onSent?: () => void;
 }) {
@@ -28,13 +29,13 @@ export function ComposeForm(props: {
       const toast = await showToast({ style: Toast.Style.Animated, title: "Sending…" });
       try {
         await sendMessage({
-          conversationId: props.conversationId,
+          to: props.to,
           text,
           replyTo: props.replyTo?.messageId,
         });
         toast.style = Toast.Style.Success;
         toast.title = "Message sent";
-        toast.message = props.conversationName;
+        toast.message = props.name;
         props.onSent?.();
         pop();
       } catch (error) {
@@ -57,14 +58,14 @@ export function ComposeForm(props: {
 
   return (
     <Form
-      navigationTitle={`Message to ${props.conversationName}`}
+      navigationTitle={`Message to ${props.name}`}
       actions={
         <ActionPanel>
           <Action.SubmitForm title="Send Message" icon={Icon.Airplane} onSubmit={handleSubmit} />
         </ActionPanel>
       }
     >
-      <Form.Description title="To" text={props.conversationName} />
+      <Form.Description title="To" text={props.name} />
       {props.replyTo && (
         <Form.Description
           title="Replying to"

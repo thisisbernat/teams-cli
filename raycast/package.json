@@ -22,9 +22,17 @@
       "name": "chats",
       "title": "Chats",
       "subtitle": "Teams",
-      "description": "Browse your Teams chats, unread first, then read, reply or open them in Teams",
+      "description": "Browse your Teams chats, unread first, then read, reply, delete your own messages or open them in Teams",
       "mode": "view",
       "keywords": ["unread", "messages", "reply"]
+    },
+    {
+      "name": "find-person",
+      "title": "Find Person",
+      "subtitle": "Teams",
+      "description": "Find a person, see their Teams presence and write to them",
+      "mode": "view",
+      "keywords": ["people", "contact", "colleague", "message", "presence"]
     },
     {
       "name": "search-messages",

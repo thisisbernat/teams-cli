@@ -4,7 +4,17 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseTeamsError, TeamsError } from "./errors";
-import type { Channel, Chat, Meeting, Message, Presence, SearchHit } from "./types";
+import type {
+  Channel,
+  Chat,
+  Me,
+  Meeting,
+  Message,
+  Person,
+  PersonPresence,
+  Presence,
+  SearchHit,
+} from "./types";
 
 // Long enough for teams-cli to renew expired tokens in its headless browser first.
 const TIMEOUT_MS = 90_000;
@@ -62,6 +72,15 @@ export function getPresence(): Promise<Presence> {
   return run(["presence"]);
 }
 
+/** Leaves out whoever has no visible presence. */
+export async function getPeoplePresence(userIds: string[]): Promise<PersonPresence[]> {
+  return (await run<{ people: PersonPresence[] }>(["presence", "get", ...userIds])).people;
+}
+
+export function getMe(): Promise<Me> {
+  return run(["me"]);
+}
+
 export function setPresence(opts: {
   state?: string;
   message?: string;
@@ -114,18 +133,57 @@ export async function searchMessages(query: string, signal?: AbortSignal): Promi
   return result.messages.items;
 }
 
+/** Only people with a user ID, since the others can't be written to. */
+export async function searchPeople(
+  query: string,
+  signal?: AbortSignal,
+): Promise<(Person & { user_id: string })[]> {
+  const result = await run<{ people: { items: Person[] } }>(
+    ["search", "--scope", "people", "--limit", "20", "--", query],
+    { signal },
+  );
+  return result.people.items.filter((p): p is Person & { user_id: string } => Boolean(p.user_id));
+}
+
 export async function listMeetings(start: string, end: string): Promise<Meeting[]> {
   return (await run<{ meetings: Meeting[] }>(["meetings", "--start", start, "--end", end]))
     .meetings;
 }
 
+/** A person's 1:1 chat is started if there is none. */
+export type Recipient = { conversationId: string } | { userId: string };
+
 /** The text goes through stdin, so nothing in it can be read as an option. */
 export async function sendMessage(opts: {
-  conversationId: string;
+  to: Recipient;
   text: string;
   replyTo?: string;
 }): Promise<void> {
-  await run(["send", opts.conversationId, ...(opts.replyTo ? ["--reply-to", opts.replyTo] : [])], {
+  const target = "userId" in opts.to ? `--to=${opts.to.userId}` : opts.to.conversationId;
+  await run(["send", target, ...(opts.replyTo ? ["--reply-to", opts.replyTo] : [])], {
     input: opts.text,
   });
+}
+
+export interface MessageRef {
+  conversationId: string;
+  messageId: string;
+  /** Only for a channel reply. */
+  threadRootId?: string;
+}
+
+function messageArgs(ref: MessageRef): string[] {
+  return [
+    ref.conversationId,
+    ref.messageId,
+    ...(ref.threadRootId ? ["--thread", ref.threadRootId] : []),
+  ];
+}
+
+export async function deleteMessage(ref: MessageRef): Promise<void> {
+  await run(["delete", ...messageArgs(ref)]);
+}
+
+export async function undeleteMessage(ref: MessageRef): Promise<void> {
+  await run(["undelete", ...messageArgs(ref)]);
 }

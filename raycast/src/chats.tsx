@@ -40,11 +40,7 @@ function ChatItem({ chat, onRefresh }: { chat: Chat; onRefresh: () => void }) {
             icon={Icon.Pencil}
             shortcut={Keyboard.Shortcut.Common.New}
             target={
-              <ComposeForm
-                conversationId={chat.id}
-                conversationName={chat.title}
-                onSent={onRefresh}
-              />
+              <ComposeForm to={{ conversationId: chat.id }} name={chat.title} onSent={onRefresh} />
             }
           />
           <Action.CopyToClipboard

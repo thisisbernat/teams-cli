@@ -1,7 +1,6 @@
 import {
   Action,
   ActionPanel,
-  Color,
   Form,
   Icon,
   List,
@@ -12,42 +11,10 @@ import {
 } from "@raycast/api";
 import { FormValidation, showFailureToast, useCachedPromise, useForm } from "@raycast/utils";
 import { ErrorView } from "./components/error-view";
+import { STATES } from "./lib/presence";
 import { clearPresence, getPresence, setPresence } from "./lib/teams";
 import { EXPIRY_OPTIONS, expiresArg, shortDateTime } from "./lib/time";
 import type { Presence } from "./lib/types";
-
-const STATES = [
-  {
-    arg: "available",
-    wire: "Available",
-    title: "Available",
-    icon: Icon.CheckCircle,
-    color: Color.Green,
-  },
-  { arg: "busy", wire: "Busy", title: "Busy", icon: Icon.CircleFilled, color: Color.Red },
-  {
-    arg: "dnd",
-    wire: "DoNotDisturb",
-    title: "Do Not Disturb",
-    icon: Icon.MinusCircle,
-    color: Color.Red,
-  },
-  {
-    arg: "brb",
-    wire: "BeRightBack",
-    title: "Be Right Back",
-    icon: Icon.Clock,
-    color: Color.Yellow,
-  },
-  { arg: "away", wire: "Away", title: "Appear Away", icon: Icon.Clock, color: Color.Yellow },
-  {
-    arg: "offline",
-    wire: "Offline",
-    title: "Appear Offline",
-    icon: Icon.XMarkCircle,
-    color: Color.SecondaryText,
-  },
-];
 
 async function apply(title: string, done: string, change: () => Promise<Presence>) {
   await showToast({ style: Toast.Style.Animated, title });

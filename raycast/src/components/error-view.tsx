@@ -4,6 +4,7 @@ import { TeamsError } from "../lib/errors";
 import { startSignIn } from "../lib/teams";
 
 const INSTALL_COMMAND = "brew install thisisbernat/tap/teams-cli";
+const UPDATE_COMMAND = "brew upgrade thisisbernat/tap/teams-cli";
 
 async function signIn() {
   try {
@@ -50,6 +51,21 @@ export function ErrorView({ error, onRetry }: { error: Error; onRetry: () => voi
               icon={Icon.Gear}
               onAction={openExtensionPreferences}
             />
+            {retry}
+          </ActionPanel>
+        }
+      />
+    );
+  }
+  if (code === "outdated") {
+    return (
+      <List.EmptyView
+        icon={Icon.Terminal}
+        title="Update teams-cli"
+        description={`${error.message}. With Homebrew: ${UPDATE_COMMAND}`}
+        actions={
+          <ActionPanel>
+            <Action.CopyToClipboard title="Copy Update Command" content={UPDATE_COMMAND} />
             {retry}
           </ActionPanel>
         }

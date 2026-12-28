@@ -146,7 +146,7 @@ ln -s "$PWD/skills/teams" ~/.claude/skills/teams
 
 ### Raycast extension
 
-[`raycast/`](raycast) is a Raycast extension for macOS that runs `teams` underneath: **Set Presence**, **Chats**, **Search Messages** and **Today's Meetings**. It isn't in the Raycast Store. With `teams` installed and signed in, load it from a checkout:
+[`raycast/`](raycast) is a Raycast extension for macOS that runs `teams` underneath: **Set Presence**, **Chats**, **Find Person**, **Search Messages** and **Today's Meetings**. It isn't in the Raycast Store. With `teams` 0.3.0 or later installed and signed in, load it from a checkout:
 
 ```bash
 cd raycast

@@ -21,6 +21,7 @@ export interface Channel {
 export interface Message {
   message_id: string;
   sender?: string;
+  sender_id?: string;
   time: string;
   edited_at?: string;
   text: string;
@@ -41,6 +42,27 @@ export interface SearchHit {
   sender?: string;
   snippet: string;
   thread_type?: string;
+}
+
+export interface Person {
+  user_id?: string;
+  display_name: string;
+  emails: string[];
+  job_title?: string;
+  department?: string;
+}
+
+export interface Me {
+  id: string;
+}
+
+export interface PersonPresence {
+  /** The person as they were asked for. */
+  user: string;
+  availability: string;
+  activity: string;
+  status_message?: { text: string };
+  out_of_office: boolean;
 }
 
 export interface Meeting {
