@@ -15,6 +15,7 @@ On failure the exit code is 1 and stderr carries one JSON line, `{"error": "<cod
 - `http_<status>`: Teams rejected the request. `http_403` and `http_404` usually mean a wrong or inaccessible ID; recheck it rather than retrying.
 - `unconfirmed`: `send` or `create-meeting` got no clear answer, so it may have gone through. Don't repeat it: look for the message with `teams read` (or the meeting with `teams meetings --start <its start>`, since the default window is only a week) first, and send again only if it isn't there.
 - `invalid_arguments`: fix the call; `message` says what is wrong.
+- `unexpected_response`: Teams answered in a shape `teams` can't read, usually because its API changed. Nothing is known about the data, so don't report it as empty; tell the user `teams` may need an update.
 - `error`: anything else; `message` is the cause.
 
 The first call after tokens expire refreshes them in a headless browser, which takes several seconds. That is normal, not a hang.

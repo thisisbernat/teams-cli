@@ -1,6 +1,7 @@
 import { GRAPH, SCOPES } from "../auth/scopes";
 import { TeamsApiError, type TeamsSession } from "../auth/session";
 import { GraphClient } from "./graph";
+import { listAt } from "./validate";
 
 const MAX_MEETING_DAYS = 62;
 const MAX_AVAILABILITY_DAYS = 14;
@@ -91,9 +92,7 @@ function cleanEmails(raw: string[], limit: number): string[] {
 export function parseCalendarEvents(body: unknown): MeetingItem[] {
   const entries = Array.isArray(body)
     ? body
-    : Array.isArray((body as { value?: unknown })?.value)
-      ? ((body as { value: unknown[] }).value)
-      : [];
+    : listAt<unknown>(body, "value", "the calendar");
 
   const out: MeetingItem[] = [];
   for (const raw of entries) {
@@ -176,9 +175,7 @@ export function filterToWindow(meetings: MeetingItem[], start: Date, end: Date):
 }
 
 export function parseSchedules(body: unknown): PersonAvailability[] {
-  const list = Array.isArray((body as { value?: unknown })?.value)
-    ? ((body as { value: unknown[] }).value)
-    : [];
+  const list = listAt<unknown>(body, "value", "the availability lookup");
 
   const out: PersonAvailability[] = [];
   for (const raw of list) {

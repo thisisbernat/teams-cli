@@ -1,5 +1,6 @@
 import { GRAPH, SCOPES } from "../auth/scopes";
 import { TeamsApiError, type TeamsSession } from "../auth/session";
+import { listWithIdsAt, withId } from "./validate";
 
 export interface GraphUser {
   id: string;
@@ -33,33 +34,32 @@ export class GraphClient {
   async me(): Promise<GraphUser> {
     const url = `${GRAPH}/v1.0/me?$select=id,displayName,mail,userPrincipalName`;
     const res = await this.session.request<GraphUser>(url, SCOPES.graphMe);
-    if (res.body.id) {
-      this.session.store.updateAccount({
-        userId: res.body.id,
-        displayName: res.body.displayName ?? undefined,
-        email: res.body.mail || res.body.userPrincipalName || undefined,
-      });
-      this.session.store.save();
-    }
-    return res.body;
+    const me = withId(res.body, "your profile");
+    this.session.store.updateAccount({
+      userId: me.id,
+      displayName: me.displayName ?? undefined,
+      email: me.mail || me.userPrincipalName || undefined,
+    });
+    this.session.store.save();
+    return me;
   }
 
   async joinedTeams(): Promise<GraphTeam[]> {
     const url = `${GRAPH}/v1.0/me/joinedTeams?$select=id,displayName`;
     const res = await this.session.request<{ value?: GraphTeam[] }>(url, SCOPES.graphTeams);
-    return res.body.value ?? [];
+    return listWithIdsAt(res.body, "value", "your teams");
   }
 
   async teamChannels(teamId: string): Promise<GraphChannel[]> {
     const url = `${GRAPH}/v1.0/teams/${encodeURIComponent(teamId)}/channels?$select=id,displayName,membershipType`;
     const res = await this.session.request<{ value?: GraphChannel[] }>(url, SCOPES.graphChannels);
-    return res.body.value ?? [];
+    return listWithIdsAt(res.body, "value", "the team's channels");
   }
 
   async userById(id: string): Promise<GraphUser | null> {
     const url = `${GRAPH}/v1.0/users/${encodeURIComponent(id)}?$select=id,displayName,mail,userPrincipalName`;
     try {
-      return (await this.session.request<GraphUser>(url, SCOPES.graphMe)).body;
+      return withId((await this.session.request<GraphUser>(url, SCOPES.graphMe)).body, "the user's profile");
     } catch (err) {
       if (err instanceof TeamsApiError && err.status === 404) return null;
       throw err;
@@ -76,6 +76,6 @@ export class GraphClient {
     const filter = encodeURIComponent(`mail eq '${escaped}' or userPrincipalName eq '${escaped}'`);
     const url = `${GRAPH}/v1.0/users?$filter=${filter}&$select=id,displayName,mail,userPrincipalName`;
     const res = await this.session.request<{ value?: GraphUser[] }>(url, SCOPES.graphMe);
-    return res.body.value ?? [];
+    return listWithIdsAt(res.body, "value", "the user lookup");
   }
 }

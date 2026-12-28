@@ -20,6 +20,7 @@ import {
   type MessageView,
   type RawChatsvcMessage,
 } from "./message-parser";
+import { listAt, listWithIdsAt, UnexpectedResponseError } from "./validate";
 
 const VIEW = "view=msnp24Equivalent";
 const AMS_IMAGE_ITEMTYPE = "http://schema.skype.com/AMSImage";
@@ -402,6 +403,7 @@ function summarizeAllFailuresError(
   ) {
     return new TeamsApiError(apiErrors[0]!.status, apiErrors[0]!.url, apiErrors[0]!.body, msg);
   }
+  if (first instanceof UnexpectedResponseError) return first;
   return new Error(msg);
 }
 
@@ -476,7 +478,7 @@ export class ChatsClient {
         _metadata?: { backwardLink?: string };
       }>(currentUrl, SCOPES.ic3);
 
-      const list = res.body?.conversations ?? [];
+      const list = listWithIdsAt<RawConversation>(res.body, "conversations", "the chat list");
       let pageOldestMs = Number.POSITIVE_INFINITY;
       for (const conv of list) {
         const id = conv.id ?? "";
@@ -621,7 +623,7 @@ export class ChatsClient {
     }>(url, SCOPES.csa);
 
     const members: ChatMemberInfo[] = [];
-    for (const m of res.body?.members ?? []) {
+    for (const m of listAt<NonNullable<typeof res.body.members>[number]>(res.body, "members", "the chat")) {
       const userId = m.objectId || extractUserIdFromMri(m.mri);
       const displayName = m.displayName?.trim() || m.email || m.userPrincipalName || "";
       if (userId && displayName) {
@@ -769,7 +771,9 @@ export class ChatsClient {
         _metadata?: { backwardLink?: string };
       }>(url, SCOPES.ic3);
 
-      const pageMsgs = dedupeNewestVersions(res.body?.messages ?? []);
+      const pageMsgs = dedupeNewestVersions(
+        listWithIdsAt<RawChatsvcMessage>(res.body, "messages", "the conversation"),
+      );
       let oldestPageMs = Number.POSITIVE_INFINITY;
 
       for (const m of pageMsgs) {

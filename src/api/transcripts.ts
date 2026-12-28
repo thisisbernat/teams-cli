@@ -3,6 +3,7 @@ import type { TeamsSession } from "../auth/session";
 import { encodeComponent, safeOlderPageUrl } from "./chats";
 import { unescapeHtml } from "./markdown";
 import type { RawChatsvcMessage } from "./message-parser";
+import { listAt } from "./validate";
 
 const VIEW = "view=msnp24Equivalent";
 const MAX_MESSAGE_PAGES = 40;
@@ -81,8 +82,7 @@ export function offsetToSeconds(offset: unknown): number {
 }
 
 export function parseTranscriptTurns(contentJson: unknown): TranscriptTurn[] {
-  const entries = (contentJson as { entries?: unknown[] } | null)?.entries;
-  if (!Array.isArray(entries)) return [];
+  const entries = listAt<unknown>(contentJson, "entries", "the transcript");
 
   const rawTurns: TranscriptTurn[] = [];
   for (const item of entries) {
@@ -147,7 +147,11 @@ export class TranscriptsClient {
       value?: Array<{ id?: string; createdDateTime?: string; isVisible?: boolean }>;
     }>(`${itemUrl}/media/transcripts`, siteScope);
 
-    const visible = (listRes.body?.value ?? []).filter(
+    const visible = listAt<{ id?: string; createdDateTime?: string; isVisible?: boolean }>(
+      listRes.body,
+      "value",
+      "the recording's transcripts",
+    ).filter(
       (t) => t.id && t.isVisible !== false,
     );
     if (visible.length === 0) {
@@ -182,7 +186,9 @@ export class TranscriptsClient {
         _metadata?: { backwardLink?: string };
       }>(url, SCOPES.ic3);
 
-      const found = findRecordingInMessages(res.body?.messages ?? []);
+      const found = findRecordingInMessages(
+        listAt<RawChatsvcMessage>(res.body, "messages", "the meeting chat"),
+      );
       if (found) return found;
 
       const backward = res.body?._metadata?.backwardLink;

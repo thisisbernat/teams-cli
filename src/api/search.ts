@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { SCOPES, SUBSTRATE } from "../auth/scopes";
 import type { TeamsSession } from "../auth/session";
 import { GraphClient } from "./graph";
+import { listAt } from "./validate";
 
 const NOT_SOFT_DELETED = "NOT (isClientSoftDeleted:TRUE)";
 const SENDER_MRI_FIELD =
@@ -325,13 +326,15 @@ export function parseSubstrateQueryResults(
     files: { total: 0, more: false, items: [] },
   };
 
-  const entitySets = (body?.EntitySets as Array<Record<string, unknown>> | undefined) ?? [];
+  const entitySets = listAt<Record<string, unknown>>(body, "EntitySets", "the search results");
   for (const es of entitySets) {
     const entityType = String(es.EntityType ?? "");
-    const resultSets = (es.ResultSets as Array<Record<string, unknown>> | undefined) ?? [];
+    const resultSets = listAt<Record<string, unknown>>(es, "ResultSets", "the search results");
     for (const rs of resultSets) {
       const total = Number(rs.Total ?? 0);
       const more = Boolean(rs.MoreResultsAvailable);
+      // Teams leaves Results out when there are no hits.
+      if (more && !rs.Results) listAt(rs, "Results", "the search results");
       const rows = (rs.Results as Array<Record<string, unknown>> | undefined) ?? [];
 
       if (entityType === "Message") {

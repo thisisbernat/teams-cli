@@ -11,6 +11,7 @@ import { PresenceClient, PRESENCE_STATES, type PresenceState } from "./api/prese
 import { watchEvents } from "./api/realtime";
 import { SearchClient, type SearchScope } from "./api/search";
 import { TranscriptsClient } from "./api/transcripts";
+import { UnexpectedResponseError } from "./api/validate";
 import { loginOnHost, receiveLogin, receiveLoginCheck } from "./auth/remote-login";
 import { resolveScopeAlias } from "./auth/scopes";
 import {
@@ -1093,7 +1094,9 @@ async function main(): Promise<void> {
           ? `http_${err.status}`
           : err instanceof UnconfirmedWriteError
             ? "unconfirmed"
-            : "error";
+            : err instanceof UnexpectedResponseError
+              ? "unexpected_response"
+              : "error";
 
     if (isJson) {
       console.error(JSON.stringify({ error: code, message }));

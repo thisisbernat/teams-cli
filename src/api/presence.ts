@@ -3,6 +3,7 @@ import type { TeamsSession } from "../auth/session";
 import { decodeJwtClaims } from "../auth/store";
 import { GraphClient, isUserId } from "./graph";
 import { escapeHtml, htmlToReadableText } from "./markdown";
+import { UnexpectedResponseError } from "./validate";
 
 export const PRESENCE_STATES = [
   "available",
@@ -181,6 +182,7 @@ export class PresenceClient {
       body: mris.map((mri) => ({ mri })),
       idempotent: true,
     });
+    if (!Array.isArray(res.body)) throw new UnexpectedResponseError("a list of presences");
     return res.body;
   }
 
