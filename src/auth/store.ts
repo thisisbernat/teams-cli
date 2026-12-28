@@ -227,6 +227,36 @@ export function prepareProfileDir(profileDir: string, treatAsManaged = false): b
   return shouldManage;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Stops the browser from offering to save the Microsoft password. Chrome has no flag for this
+ * alone, so it goes in the profile's preferences, which the browser only reads when it starts.
+ */
+export function disablePasswordSaving(profileDir: string): void {
+  const defaultDir = join(profileDir, "Default");
+  const path = join(defaultDir, "Preferences");
+  const tmpPath = `${path}.${randomUUID()}.tmp`;
+  try {
+    const prefs: unknown = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {};
+    if (!isRecord(prefs)) return;
+    const profile = isRecord(prefs.profile) ? prefs.profile : {};
+    if (prefs.credentials_enable_service === false && profile.password_manager_enabled === false) {
+      return;
+    }
+    prefs.credentials_enable_service = false;
+    prefs.profile = { ...profile, password_manager_enabled: false };
+    mkdirSync(defaultDir, { recursive: true, mode: 0o700 });
+    writeFileSync(tmpPath, JSON.stringify(prefs), { mode: 0o600 });
+    renameSync(tmpPath, path);
+  } catch {
+    // The prompt is only a nuisance, so it must not block signing in.
+    rmSync(tmpPath, { force: true });
+  }
+}
+
 export class TokenStore {
   readonly configDir: string;
   readonly profileDir: string;

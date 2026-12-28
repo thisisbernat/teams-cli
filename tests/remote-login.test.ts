@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { launchBrowser, type ManagedBrowser } from "../src/auth/browser";
+import { PROFILE_MARKER_FILENAME } from "../src/auth/store";
 import type { CdpCookie } from "../src/auth/msal-key";
 import {
   LOGIN_PROTOCOL,
@@ -365,8 +366,7 @@ describe("auth login --host CLI", () => {
 });
 
 describe("launchBrowser", () => {
-  test("closes the browser through CDP, which flushes cookies, rather than with a signal", async () => {
-    const dir = tempDir();
+  function fakeBinary(dir: string): string {
     const binary = join(dir, "browser");
     writeFileSync(
       binary,
@@ -388,11 +388,72 @@ Bun.serve({
 `,
       { mode: 0o755 },
     );
+    return binary;
+  }
+
+  /** Launches on the profile and returns the preferences the browser left behind. */
+  async function preferencesAfterLaunch(dir: string, profileDir: string): Promise<string | null> {
+    const browser = await launchBrowser({
+      profileDir,
+      headless: true,
+      startUrl: "about:blank",
+      browserPath: fakeBinary(dir),
+    });
+    await browser.close();
+    const path = join(profileDir, "Default", "Preferences");
+    return existsSync(path) ? readFileSync(path, "utf8") : null;
+  }
+
+  function profileWith(dir: string, preferences: string, managed: boolean): string {
+    const profileDir = join(dir, "profile");
+    mkdirSync(join(profileDir, "Default"), { recursive: true });
+    writeFileSync(join(profileDir, "Default", "Preferences"), preferences);
+    if (managed) writeFileSync(join(profileDir, PROFILE_MARKER_FILENAME), "");
+    return profileDir;
+  }
+
+  test("turns off password saving in a new profile", async () => {
+    const dir = tempDir();
+    const prefs = await preferencesAfterLaunch(dir, join(dir, "profile"));
+    expect(JSON.parse(prefs!)).toEqual({
+      credentials_enable_service: false,
+      profile: { password_manager_enabled: false },
+    });
+  });
+
+  test("turns off password saving in an existing managed profile and keeps its other preferences", async () => {
+    const dir = tempDir();
+    const before = JSON.stringify({
+      credentials_enable_service: true,
+      profile: { name: "Person 1" },
+      intl: { selected_languages: "en" },
+    });
+    const prefs = await preferencesAfterLaunch(dir, profileWith(dir, before, true));
+    expect(JSON.parse(prefs!)).toEqual({
+      credentials_enable_service: false,
+      profile: { name: "Person 1", password_manager_enabled: false },
+      intl: { selected_languages: "en" },
+    });
+  });
+
+  test("leaves the preferences of a profile it does not manage alone", async () => {
+    const dir = tempDir();
+    const before = '{"profile":{"name":"Person 1"}}';
+    expect(await preferencesAfterLaunch(dir, profileWith(dir, before, false))).toBe(before);
+  });
+
+  test("launches with preferences it cannot parse, leaving them as they were", async () => {
+    const dir = tempDir();
+    expect(await preferencesAfterLaunch(dir, profileWith(dir, "{broken", true))).toBe("{broken");
+  });
+
+  test("closes the browser through CDP, which flushes cookies, rather than with a signal", async () => {
+    const dir = tempDir();
     const browser = await launchBrowser({
       profileDir: join(dir, "profile"),
       headless: true,
       startUrl: "about:blank",
-      browserPath: binary,
+      browserPath: fakeBinary(dir),
     });
     await browser.close();
     expect(browser.hasExited()).toBe(true);
