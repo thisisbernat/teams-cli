@@ -12,6 +12,7 @@ import {
   parseChatsvcMessage,
   type RawChatsvcMessage,
 } from "./message-parser";
+import { fetchMissedMessages } from "./missed-messages";
 
 const REGISTRAR_URL = "https://teams.cloud.microsoft/registrar/prod/V2/registrations";
 const UI_VERSION = "1415/26091712213";
@@ -21,6 +22,12 @@ const DEFAULT_REGISTRATION_TTL_SECS = 3600;
 const DEFAULT_PING_INTERVAL_MS = 30_000;
 const DEFAULT_RECONNECT_BASE_MS = 2_000;
 const DEFAULT_RECONNECT_MAX_MS = 30_000;
+/** Teams answers each ping at once, so silence past the next one means a dead connection. */
+const SILENT_PINGS_LIMIT = 1.5;
+/** Covers messages Teams had stored but not delivered yet, and a clock slightly off from Teams'. */
+const RECOVERY_MARGIN_MS = 10_000;
+const RECOVERY_ATTEMPTS = 3;
+const MAX_REMEMBERED_MESSAGES = 5_000;
 
 export interface WatchWebSocket {
   readonly readyState: number;
@@ -46,7 +53,8 @@ export const WATCH_EVENT_KINDS = [
 export type WatchEventKind = (typeof WATCH_EVENT_KINDS)[number];
 
 export interface WatchEvent {
-  event_kind: WatchEventKind;
+  /** The last three report on the connection itself: no filter hides them, and `once` ignores them. */
+  event_kind: WatchEventKind | "connected" | "disconnected" | "recovered";
   resource_type?: string;
   conversation_id?: string;
   message_id?: string;
@@ -55,7 +63,23 @@ export interface WatchEvent {
   text?: string;
   typing?: "start" | "clear";
   received_at: string;
+  /** On a message that arrived while disconnected, with the time it was sent. */
+  recovered?: true;
+  sent_at?: string;
+  /** On `disconnected`. */
+  reason?: string;
+  /** On connection events: when Teams was last known to be delivering. */
+  gap_started_at?: string;
+  /** On `recovered`: how many messages the catch-up emitted, and whether it may have missed any. */
+  recovered_messages?: number;
+  complete?: boolean;
+  error?: string;
   raw?: unknown;
+}
+
+/** Whether an event reports on the connection rather than on something in Teams. */
+export function isConnectionEvent(event: WatchEvent): boolean {
+  return ["connected", "disconnected", "recovered"].includes(event.event_kind);
 }
 
 export interface WatchOptions {
@@ -172,7 +196,150 @@ export async function watchEvents(session: TeamsSession, opts: WatchOptions): Pr
   let stopped = false;
   let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
 
+  const startedAtMs = Date.now();
+  let myUserId: string | undefined;
+  let online: boolean | null = null;
+  /** When Teams was last known to be delivering events. */
+  let aliveAtMs = startedAtMs;
+  /** Start of a gap whose messages haven't been recovered yet. */
+  let gapStartMs: number | null = null;
+  let recovery = Promise.resolve();
+  let recoveriesPending = 0;
+  let held: WatchEvent[] = [];
+  const emittedMessages = new Set<string>();
+
+  /** Returns whether the event passed the filters and hadn't been emitted before. */
+  const emit = (event: WatchEvent): boolean => {
+    if (stopped) return false;
+    const { event_kind: kind } = event;
+    const aboutConnection = isConnectionEvent(event);
+    if (!aboutConnection) {
+      if (opts.kinds && !(opts.kinds as readonly string[]).includes(kind)) return false;
+      if (
+        myUserId &&
+        (kind === "new_message" || kind === "typing") &&
+        event.sender_id?.toLowerCase() === myUserId.toLowerCase()
+      ) {
+        return false;
+      }
+      if (kind === "new_message" && event.message_id) {
+        const key = `${event.conversation_id} ${event.message_id}`;
+        if (emittedMessages.has(key)) return false;
+        emittedMessages.add(key);
+        if (emittedMessages.size > MAX_REMEMBERED_MESSAGES) {
+          emittedMessages.delete(emittedMessages.values().next().value!);
+        }
+      }
+    }
+    opts.onEvent(event);
+    if (opts.once && !aboutConnection) stopAll();
+    return true;
+  };
+
+  const releaseHeld = () => {
+    const events = held;
+    held = [];
+    for (const event of events) emit(event);
+  };
+
+  /** Live events wait for a running catch-up, so that messages come out in order. */
+  const deliver = (event: WatchEvent) => {
+    if (recoveriesPending > 0) held.push(event);
+    else emit(event);
+  };
+
+  const recover = async (sinceMs: number): Promise<void> => {
+    const gapStartedAt = new Date(sinceMs).toISOString();
+    for (let attempt = 1; !stopped; attempt++) {
+      try {
+        const missed = await fetchMissedMessages(session, {
+          conversationId: opts.conversationId,
+          sinceMs: Math.max(startedAtMs, sinceMs - RECOVERY_MARGIN_MS),
+        });
+        let count = 0;
+        for (const m of missed.messages) {
+          const emitted = emit({
+            event_kind: "new_message",
+            conversation_id: m.conversation_id,
+            message_id: m.message_id,
+            ...(m.sender ? { sender: m.sender } : {}),
+            ...(m.sender_id ? { sender_id: m.sender_id } : {}),
+            ...(m.text ? { text: m.text } : {}),
+            sent_at: m.time,
+            received_at: new Date().toISOString(),
+            recovered: true,
+          });
+          if (emitted) count++;
+        }
+        emit({
+          event_kind: "recovered",
+          gap_started_at: gapStartedAt,
+          recovered_messages: count,
+          complete: missed.complete,
+          received_at: new Date().toISOString(),
+        });
+        opts.onStatus?.(
+          `Recovered ${count} message(s) missed since ${gapStartedAt}` +
+            (missed.complete ? "" : "; there may be more, check with `teams recent`"),
+        );
+        return;
+      } catch (err) {
+        if (attempt < RECOVERY_ATTEMPTS && !(err instanceof AuthRequiredError)) {
+          await sleepAbortable(reconnectBaseMs * 2 ** (attempt - 1), controller.signal);
+          continue;
+        }
+        // The next reconnect tries this gap again.
+        gapStartMs = Math.min(sinceMs, gapStartMs ?? sinceMs);
+        const error = err instanceof Error ? err.message : String(err);
+        emit({
+          event_kind: "recovered",
+          gap_started_at: gapStartedAt,
+          recovered_messages: 0,
+          complete: false,
+          error,
+          received_at: new Date().toISOString(),
+        });
+        opts.onStatus?.(`Could not recover messages missed since ${gapStartedAt}: ${error}`);
+        return;
+      }
+    }
+  };
+
+  const onOffline = (reason: string) => {
+    gapStartMs ??= aliveAtMs;
+    if (online === false) return;
+    online = false;
+    emit({
+      event_kind: "disconnected",
+      reason,
+      gap_started_at: new Date(gapStartMs).toISOString(),
+      received_at: new Date().toISOString(),
+    });
+  };
+
+  const onOnline = () => {
+    online = true;
+    aliveAtMs = Date.now();
+    const sinceMs = gapStartMs;
+    gapStartMs = null;
+    emit({
+      event_kind: "connected",
+      ...(sinceMs !== null ? { gap_started_at: new Date(sinceMs).toISOString() } : {}),
+      received_at: new Date().toISOString(),
+    });
+    if (sinceMs === null || (opts.kinds && !opts.kinds.includes("new_message"))) return;
+    recoveriesPending++;
+    recovery = recovery
+      .then(() => recover(sinceMs))
+      .finally(() => {
+        if (--recoveriesPending === 0) releaseHeld();
+      });
+  };
+
   const stopAll = () => {
+    if (stopped) return;
+    releaseHeld();
+    // Releasing an event can stop the watch by itself, with `once`.
     if (stopped) return;
     stopped = true;
     if (timeoutTimer) {
@@ -235,6 +402,7 @@ export async function watchEvents(session: TeamsSession, opts: WatchOptions): Pr
           throw err;
         }
         consecutiveFailures++;
+        onOffline(`setup failed: ${err instanceof Error ? err.message : String(err)}`);
         if (consecutiveFailures > maxReconnectAttempts) {
           throw err;
         }
@@ -248,7 +416,7 @@ export async function watchEvents(session: TeamsSession, opts: WatchOptions): Pr
 
       if (stopped) return;
 
-      const myUserId = opts.notFromMe ? userIdFromToken(token) : undefined;
+      myUserId = opts.notFromMe ? userIdFromToken(token) : undefined;
       const correlationId = randomUUID();
       const clientInfo = JSON.stringify({
         cv: CLIENT_VERSION,
@@ -264,8 +432,8 @@ export async function watchEvents(session: TeamsSession, opts: WatchOptions): Pr
         wsUrl,
         host,
         token,
-        myUserId,
         opts,
+        deliver,
         signal: controller.signal,
         createWebSocket,
         registerTrouter,
@@ -273,6 +441,10 @@ export async function watchEvents(session: TeamsSession, opts: WatchOptions): Pr
         renewIntervalMs,
         onRegistered: () => {
           consecutiveFailures = 0;
+          onOnline();
+        },
+        onAlive: () => {
+          aliveAtMs = Date.now();
         },
       });
 
@@ -284,6 +456,7 @@ export async function watchEvents(session: TeamsSession, opts: WatchOptions): Pr
       }
 
       consecutiveFailures++;
+      onOffline(outcome.reason);
       if (consecutiveFailures > maxReconnectAttempts) {
         throw outcome.error ?? new Error("Trouter connection closed");
       }
@@ -310,28 +483,30 @@ function runSingleConnection(params: {
   wsUrl: string;
   host: string;
   token: string;
-  /** Set only when the user's own messages and typing must be skipped. */
-  myUserId?: string;
   opts: WatchOptions;
+  deliver: (event: WatchEvent) => void;
   signal: AbortSignal;
   createWebSocket: (url: string) => WatchWebSocket;
   registerTrouter: (surl: string) => Promise<void>;
   pingIntervalMs: number;
   renewIntervalMs: number;
   onRegistered: () => void;
+  /** Called for every frame once registered. */
+  onAlive: () => void;
 }): Promise<ConnectionOutcome> {
   const {
     wsUrl,
     host,
     token,
-    myUserId,
     opts,
+    deliver,
     signal,
     createWebSocket,
     registerTrouter,
     pingIntervalMs,
     renewIntervalMs,
     onRegistered,
+    onAlive,
   } = params;
 
   return new Promise<ConnectionOutcome>((resolve) => {
@@ -340,6 +515,8 @@ function runSingleConnection(params: {
     let pingTimer: ReturnType<typeof setInterval> | null = null;
     let renewTimer: ReturnType<typeof setInterval> | null = null;
     let renewing = false;
+    let registered = false;
+    let lastFrameAtMs = Date.now();
 
     const ws = createWebSocket(wsUrl);
 
@@ -364,18 +541,25 @@ function runSingleConnection(params: {
     }
     signal.addEventListener("abort", onAbort, { once: true });
 
-    ws.addEventListener("open", () => {
-      pingTimer = setInterval(() => {
-        if (ws.readyState === WebSocket.OPEN) {
-          ackCounter++;
-          try {
-            ws.send(`5:${ackCounter}+::${JSON.stringify({ name: "ping", args: [] })}`);
-          } catch {
-            finish({ kind: "reconnect", reason: "ping send failed" });
-          }
+    pingTimer = setInterval(() => {
+      const silentMs = Date.now() - lastFrameAtMs;
+      if (silentMs > pingIntervalMs * SILENT_PINGS_LIMIT) {
+        finish({
+          kind: "reconnect",
+          reason: `no answer for ${Math.round(silentMs / 1000)}s`,
+          error: new Error(`Trouter stopped answering (${host})`),
+        });
+        return;
+      }
+      if (ws.readyState === WebSocket.OPEN) {
+        ackCounter++;
+        try {
+          ws.send(`5:${ackCounter}+::${JSON.stringify({ name: "ping", args: [] })}`);
+        } catch {
+          finish({ kind: "reconnect", reason: "ping send failed" });
         }
-      }, pingIntervalMs);
-    });
+      }
+    }, pingIntervalMs);
 
     let inFlight: Promise<void> | null = null;
     const pendingMessages: string[] = [];
@@ -432,8 +616,9 @@ function runSingleConnection(params: {
             try {
               await registerTrouter(surl);
               if (settled) return;
-              onRegistered();
+              registered = true;
               opts.onStatus?.(`Connected to Teams realtime (${host})`);
+              onRegistered();
 
               if (renewTimer) clearInterval(renewTimer);
               renewTimer = setInterval(async () => {
@@ -501,13 +686,11 @@ function runSingleConnection(params: {
           const now = new Date().toISOString();
           if (path === "unifiedPresenceService") {
             if (opts.conversationId) return;
-            if (opts.kinds && !opts.kinds.includes("presence")) return;
-            opts.onEvent({
+            deliver({
               event_kind: "presence",
               received_at: now,
               ...(opts.includeRaw ? { raw: body } : {}),
             });
-            if (opts.once) finish({ kind: "done" });
             return;
           }
 
@@ -516,8 +699,6 @@ function runSingleConnection(params: {
           const messageType = String(resource?.messagetype ?? "");
           const eventKind =
             path === "messaging" ? classifyMessagingEvent(resourceType, messageType) : "other";
-          if (opts.kinds && !opts.kinds.includes(eventKind)) return;
-
           const conversationId = resource
             ? extractConversationId(resource as Record<string, unknown>)
             : undefined;
@@ -546,20 +727,11 @@ function runSingleConnection(params: {
             if (resource.imdisplayname) event.sender = resource.imdisplayname;
           }
 
-          if (
-            myUserId &&
-            (eventKind === "new_message" || eventKind === "typing") &&
-            event.sender_id?.toLowerCase() === myUserId.toLowerCase()
-          ) {
-            return;
-          }
-
           if (opts.includeRaw) {
             event.raw = body;
           }
 
-          opts.onEvent(event);
-          if (opts.once) finish({ kind: "done" });
+          deliver(event);
         }
       } catch (err) {
         opts.onStatus?.(
@@ -578,6 +750,8 @@ function runSingleConnection(params: {
     };
 
     ws.addEventListener("message", (ev) => {
+      lastFrameAtMs = Date.now();
+      if (registered && !settled) onAlive();
       pendingMessages.push(String(ev.data));
       drainQueue();
     });

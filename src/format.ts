@@ -386,8 +386,8 @@ export function formatTranscript(t: MeetingTranscript): string {
 }
 
 export function formatWatchEvent(ev: WatchEvent): string {
-  const when = style.dim(formatLocalTime(ev.received_at));
-  const kind = style.magenta(sanitizeInlineText(ev.event_kind));
+  const when = style.dim(formatLocalTime(ev.sent_at ?? ev.received_at));
+  const kind = style.magenta(`${sanitizeInlineText(ev.event_kind)}${ev.recovered ? " (recovered)" : ""}`);
   const conv = ev.conversation_id ? ` ${style.cyan(sanitizeInlineText(ev.conversation_id))}` : "";
   if (ev.event_kind === "new_message" || ev.event_kind === "message_update") {
     const who = ev.sender ? ` ${style.bold(sanitizeInlineText(ev.sender))}:` : "";

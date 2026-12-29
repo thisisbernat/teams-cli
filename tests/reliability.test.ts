@@ -16,7 +16,7 @@ import {
   readResponseBytesWithLimit,
 } from "../src/api/ams";
 import { ChatsClient } from "../src/api/chats";
-import { watchEvents, type WatchEvent, type WatchOptions, type WatchWebSocket } from "../src/api/realtime";
+import { isConnectionEvent, watchEvents, type WatchEvent, type WatchOptions, type WatchWebSocket } from "../src/api/realtime";
 import { waitForCdpReady } from "../src/auth/browser";
 import { SCOPES, scopeKey } from "../src/auth/scopes";
 import {
@@ -294,6 +294,7 @@ describe("watchEvents renewal, reconnect, and error resilience", () => {
         return ws;
       },
       onEvent: (ev) => {
+        if (isConnectionEvent(ev)) return;
         events.push(ev);
         if (events.length >= 2) {
           ac.abort();
@@ -306,7 +307,7 @@ describe("watchEvents renewal, reconnect, and error resilience", () => {
     expect(sockets).toHaveLength(1);
     const ws1 = sockets[0]!;
     ws1.emit("open");
-    ws1.emit("message", { data: "1:::" });
+    ws1.emit("message", { data: "1::" });
     expect(ws1.sent.some((m) => m.includes("ic3-token-1"))).toBe(true);
 
     // Trigger trouter.connected -> initial registration + renewal after 35ms
@@ -345,7 +346,7 @@ describe("watchEvents renewal, reconnect, and error resilience", () => {
     expect(sockets).toHaveLength(2);
     const ws2 = sockets[1]!;
     ws2.emit("open");
-    ws2.emit("message", { data: "1:::" });
+    ws2.emit("message", { data: "1::" });
     expect(ws2.sent.some((m) => m.includes("ic3-token-2"))).toBe(true);
 
     ws2.emit("message", {
@@ -1783,6 +1784,7 @@ describe("watchEvents frame serialization", () => {
       signal: ac.signal,
       createWebSocket: () => fakeWs,
       onEvent: (ev) => {
+        if (isConnectionEvent(ev)) return;
         timeline.push("event");
         events.push(ev);
       },
@@ -1908,5 +1910,211 @@ describe("watchEvents filters", () => {
 
   test("notFromMe fails when the token doesn't say who the user is", async () => {
     await expect(watchFrames({ notFromMe: true }, [], "")).rejects.toThrow("Could not determine your user ID");
+  });
+});
+
+describe("watchEvents gaps", () => {
+  const ME = "aaaaaaaa-0000-0000-0000-000000000001";
+  const ALICE = "bbbbbbbb-0000-0000-0000-000000000002";
+  const CHAT = "19:c@thread.v2";
+  const from = (userId: string) => `https://x/v1/users/ME/contacts/8:orgid:${userId}`;
+  const stored = (id: string, userId = ALICE, atMs = Date.now()) => ({
+    id,
+    messagetype: "Text",
+    content: `text ${id}`,
+    from: from(userId),
+    imdisplayname: "Alice",
+    originalarrivaltime: new Date(atMs).toISOString(),
+  });
+
+  /** A watch on one chat whose history the test controls. */
+  function startWatch(opts: Partial<WatchOptions> = {}, history: () => unknown[] | Promise<unknown[]> = () => []) {
+    const session = new TeamsSession({ configDir: makeTempDir() });
+    session.getToken = async () => `x.${Buffer.from(JSON.stringify({ oid: ME })).toString("base64url")}.x`;
+    session.getAuthz = async () => ({ skypeToken: "sk", expiresAt: Date.now() + 3_600_000, region: "emea" });
+    let reads = 0;
+    session.request = (async (url: string) => {
+      const reading = url.includes("/messages");
+      if (reading) reads++;
+      const body = reading ? { messages: await history() } : {};
+      return { status: 200, headers: new Headers(), body, retryAfter: null };
+    }) as TeamsSession["request"];
+
+    const sockets: FakeWebSocket[] = [];
+    const events: WatchEvent[] = [];
+    const ac = new AbortController();
+    const done = watchEvents(session, {
+      conversationId: CHAT,
+      reconnectBaseDelayMs: 5,
+      ...opts,
+      signal: ac.signal,
+      createWebSocket: () => {
+        const ws = new FakeWebSocket();
+        sockets.push(ws);
+        return ws;
+      },
+      onEvent: (ev) => events.push(ev),
+    });
+    const until = async (condition: () => boolean) => {
+      for (let i = 0; i < 400 && !condition(); i++) await Bun.sleep(5);
+      expect(condition()).toBe(true);
+    };
+    return {
+      events,
+      sockets,
+      done,
+      until,
+      reads: () => reads,
+      stop: () => (ac.abort(), done),
+      kinds: () => events.map((e) => (e.message_id ? `${e.event_kind}:${e.message_id}` : e.event_kind)),
+      connect: async (n: number) => {
+        await until(() => sockets.length >= n);
+        const before = events.filter((e) => e.event_kind === "connected").length;
+        sockets[n - 1]!.emit("message", {
+          data: `5:::${JSON.stringify({ name: "trouter.connected", args: [{ surl: "https://s" }] })}`,
+        });
+        await until(() => events.filter((e) => e.event_kind === "connected").length > before);
+      },
+      push: (n: number, message: { id: string }) =>
+        sockets[n - 1]!.emit("message", {
+          data: `3:::${JSON.stringify({
+            id: 1,
+            url: "/v4/f/x/messaging",
+            body: JSON.stringify({
+              resourceType: "NewMessage",
+              resource: { ...message, conversationLink: `https://x/conversations/${CHAT}` },
+            }),
+          })}`,
+        }),
+    };
+  }
+
+  test("reports a gap and recovers what it missed, once and in order", async () => {
+    let releaseHistory = () => {};
+    const historyReady = new Promise<void>((resolve) => (releaseHistory = resolve));
+    // Sent after the watch starts: anything older is left out.
+    const sentAt = Date.now() + 1_000;
+    const seen = stored("1", ALICE, sentAt);
+    const missed = stored("2", ALICE, sentAt + 1);
+    const live = stored("3", ALICE, sentAt + 2);
+    const w = startWatch({}, async () => {
+      await historyReady;
+      return [live, missed, seen];
+    });
+    await w.connect(1);
+    expect(w.reads()).toBe(0);
+    w.push(1, seen);
+    await w.until(() => w.events.length === 2);
+    w.sockets[0]!.close(1006);
+    await w.connect(2);
+    // Arrives while the catch-up is still reading, which finds it too.
+    w.push(2, live);
+    await Bun.sleep(10);
+    releaseHistory();
+    await w.until(() => w.kinds().includes("recovered"));
+    await w.stop();
+
+    expect(w.kinds()).toEqual([
+      "connected",
+      "new_message:1",
+      "disconnected",
+      "connected",
+      "new_message:2",
+      "new_message:3",
+      "recovered",
+    ]);
+    const [first, , lost, back, message, , recovered] = w.events;
+    expect(first!.gap_started_at).toBeUndefined();
+    expect(lost!.reason).toContain("1006");
+    expect(back!.gap_started_at).toBe(lost!.gap_started_at!);
+    expect(message).toMatchObject({
+      recovered: true,
+      conversation_id: CHAT,
+      sender_id: ALICE,
+      text: "text 2",
+      sent_at: missed.originalarrivaltime,
+    });
+    expect(recovered).toMatchObject({ recovered_messages: 2, complete: true });
+  });
+
+  test("once ends on a recovered reply, past connection events and own messages", async () => {
+    const w = startWatch({ once: true, notFromMe: true, kinds: ["new_message"] }, () => [
+      stored("2"),
+      stored("1", ME),
+    ]);
+    await w.connect(1);
+    w.sockets[0]!.close(1006);
+    await w.connect(2);
+    await w.done;
+    expect(w.kinds()).toEqual(["connected", "disconnected", "connected", "new_message:2"]);
+  });
+
+  test("doesn't recover messages from before the watch started", async () => {
+    const w = startWatch({}, () => [stored("1", ALICE, Date.now() - 5_000)]);
+    await w.connect(1);
+    w.sockets[0]!.close(1006);
+    await w.connect(2);
+    await w.until(() => w.kinds().includes("recovered"));
+    await w.stop();
+    expect(w.events.at(-1)).toMatchObject({ event_kind: "recovered", recovered_messages: 0, complete: true });
+  });
+
+  test("notices a connection that stopped answering, and leaves a quiet one alone", async () => {
+    const w = startWatch({ pingIntervalMs: 40 });
+    await w.connect(1);
+    const answering = setInterval(() => w.sockets[0]!.emit("message", { data: '6:::1+["pong"]' }), 15);
+    await Bun.sleep(200);
+    expect(w.sockets).toHaveLength(1);
+    clearInterval(answering);
+    await w.until(() => w.kinds().includes("disconnected"));
+    expect(w.events.at(-1)!.reason).toContain("no answer");
+    await w.stop();
+  });
+
+  test("reports a failed catch-up, and covers its gap on the next reconnect", async () => {
+    let failing = true;
+    const missed = stored("1", ALICE, Date.now() + 1_000);
+    const w = startWatch({}, () => {
+      if (failing) throw new Error("history down");
+      return [missed];
+    });
+    await w.connect(1);
+    w.sockets[0]!.close(1006);
+    await w.connect(2);
+    await w.until(() => w.kinds().includes("recovered"));
+    expect(w.reads()).toBe(3);
+    const failed = w.events.at(-1)!;
+    expect(failed).toMatchObject({ complete: false, error: "history down" });
+
+    failing = false;
+    w.sockets[1]!.close(1006);
+    await w.connect(3);
+    await w.until(() => w.kinds().includes("new_message:1"));
+    await w.until(() => w.events.at(-1)!.event_kind === "recovered");
+    expect(w.events.at(-1)!.gap_started_at).toBe(failed.gap_started_at!);
+    await w.stop();
+  });
+
+  test("stopping during a catch-up still emits the messages that arrived meanwhile", async () => {
+    const w = startWatch({}, () => new Promise(() => {}));
+    await w.connect(1);
+    w.sockets[0]!.close(1006);
+    await w.connect(2);
+    w.push(2, stored("9"));
+    await Bun.sleep(10);
+    expect(w.kinds()).not.toContain("new_message:9");
+    await w.stop();
+    expect(w.kinds()).toContain("new_message:9");
+  });
+
+  test("doesn't read messages when they are filtered out", async () => {
+    const w = startWatch({ kinds: ["typing"] });
+    await w.connect(1);
+    w.sockets[0]!.close(1006);
+    await w.connect(2);
+    await Bun.sleep(20);
+    await w.stop();
+    expect(w.reads()).toBe(0);
+    expect(w.kinds()).toEqual(["connected", "disconnected", "connected"]);
   });
 });

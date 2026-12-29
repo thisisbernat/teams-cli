@@ -136,6 +136,10 @@ teams watch --conversation <id> --kind new_message --not-from-me --once  # Wait 
 
 > `--kind` takes a comma-separated list of `new_message`, `message_update`, `typing`, `read_receipt`, `pins_changed`, `thread_update`, `presence` and `other`. Presence events belong to no conversation, so `--conversation` leaves them out. `--not-from-me` skips the messages you send and your own typing. It keeps updates to your messages, because an update names the message's author rather than who caused it.
 
+> If the connection drops, `teams watch` reconnects and catches up on the messages it missed. They carry `recovered: true` and `sent_at` with `--json`. Typing, presence, read receipts, edits and reactions from the gap are not recovered.
+
+> With `--json` the stream also reports on the connection itself: `connected`, `disconnected` (with a `reason`) and `recovered`, which has `complete: false` when messages may still be missing since `gap_started_at`. `--kind` doesn't hide these events and `--once` doesn't stop on them.
+
 ### Calendar, Availability & Transcripts
 
 ```bash

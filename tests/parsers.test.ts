@@ -397,6 +397,10 @@ describe("calendar & transcripts & trouter", () => {
       kind: "5",
       data: '{"name":"trouter.connected"}',
     });
+    // What Teams really sends on connecting and as a heartbeat: no colon after the endpoint.
+    expect(parseTrouterFrame("1::")).toEqual({ kind: "1", data: "" });
+    expect(parseTrouterFrame("2::")).toEqual({ kind: "2", data: "" });
+    expect(parseTrouterFrame("1:")).toBeNull();
   });
 
   test("parses relative duration and ISO dates", () => {

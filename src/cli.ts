@@ -8,7 +8,7 @@ import { ChatsClient, type SendMessageResult, type SendToPersonResult } from "./
 import { FilesClient } from "./api/files";
 import { GraphClient } from "./api/graph";
 import { PresenceClient, PRESENCE_STATES, type PresenceState } from "./api/presence";
-import { WATCH_EVENT_KINDS, watchEvents, type WatchEventKind } from "./api/realtime";
+import { WATCH_EVENT_KINDS, isConnectionEvent, watchEvents, type WatchEventKind } from "./api/realtime";
 import { SearchClient, type SearchScope } from "./api/search";
 import { TranscriptsClient } from "./api/transcripts";
 import { UnexpectedResponseError } from "./api/validate";
@@ -920,7 +920,8 @@ program
         onEvent: (ev) => {
           if (opts.json) {
             console.log(JSON.stringify(ev));
-          } else {
+          } else if (!isConnectionEvent(ev)) {
+            // Status lines on stderr already report the connection.
             console.log(formatWatchEvent(ev));
           }
         },
