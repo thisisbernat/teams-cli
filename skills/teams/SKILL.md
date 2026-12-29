@@ -91,6 +91,8 @@ Leave `teams auth logout` and `teams auth token` alone unless the user asks: `lo
 
 `teams watch` streams events (`new_message`, `message_update`, `typing`, …) as one JSON object per line and runs until stopped. Bound it with `--once`, `--timeout <seconds>`, or both, and narrow it with `--conversation <id>`, `--kind <kinds>` (comma-separated) and `--not-from-me`, which skips the messages the user sends and their typing but keeps updates to their messages. To wait for a reply, run `teams watch --conversation <id> --kind new_message --not-from-me --once --timeout <s> --json` in the background; without the two filters, `--once` also exits on typing, read receipts and the user's own messages.
 
+Three more kinds report on the connection. They appear whatever `--kind` says and never end `--once`, so read the message from the `new_message` line, not the first one. `connected` means events are flowing from then on: nothing sent before the first one is shown, so check `teams read` if a reply could have come earlier. After a `disconnected`, the watch reconnects by itself, emits the messages it missed with `recovered: true` and their `sent_at`, and closes with `recovered`. If that has `complete: false`, run `teams recent --since <gap_started_at>`, or `teams read` for a single conversation. Edits, reactions, typing and presence from the gap are lost.
+
 ## Other tenants
 
 For a guest organization, pass `--tenant <tenant-id>` (or set `TEAMS_CLI_TENANT`).
