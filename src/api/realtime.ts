@@ -6,7 +6,12 @@ import {
   type TeamsSession,
 } from "../auth/session";
 import { userIdFromToken } from "../auth/store";
-import { extractUserIdFromMri, parseChatsvcMessage, type RawChatsvcMessage } from "./message-parser";
+import {
+  extractUserIdFromMri,
+  isWrittenMessageType,
+  parseChatsvcMessage,
+  type RawChatsvcMessage,
+} from "./message-parser";
 
 const REGISTRAR_URL = "https://teams.cloud.microsoft/registrar/prod/V2/registrations";
 const UI_VERSION = "1415/26091712213";
@@ -129,10 +134,7 @@ function classifyMessagingEvent(
     }
     if (messageType === "ThreadActivity/MemberConsumptionHorizonUpdate") return "read_receipt";
     if (messageType === "ThreadActivity/PinnedItemsUpdate") return "pins_changed";
-    if (messageType.startsWith("ThreadActivity/") || messageType.startsWith("Control/")) {
-      return "other";
-    }
-    return "new_message";
+    return isWrittenMessageType(messageType) ? "new_message" : "other";
   }
   if (resourceType === "MessageUpdate") return "message_update";
   if (resourceType === "ThreadUpdate") return "thread_update";

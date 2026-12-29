@@ -93,20 +93,13 @@ export function extractUserIdFromMri(raw?: string): string | undefined {
   return id || undefined;
 }
 
+/** Whether it is something a person or bot wrote, not a call, a typing signal or a change to the chat. */
+export function isWrittenMessageType(messageType: string): boolean {
+  return messageType === "Text" || messageType.startsWith("RichText/");
+}
+
 export function isDisplayableMessage(raw: RawChatsvcMessage): boolean {
-  const mt = raw.messagetype ?? "";
-  if (!mt) return false;
-  if (mt.startsWith("Control/") || mt.startsWith("ThreadActivity/")) return false;
-  const props = raw.properties ?? {};
-  if (props.deletetime) return false;
-  return (
-    mt === "RichText/Html" ||
-    mt === "Text" ||
-    mt === "RichText/Media_Card" ||
-    mt === "RichText/Media_GenericFile" ||
-    mt === "RichText/UriObject" ||
-    mt.startsWith("RichText/")
-  );
+  return isWrittenMessageType(raw.messagetype ?? "") && !raw.properties?.deletetime;
 }
 
 export function parseJsonProperty<T>(value: unknown): T | null {

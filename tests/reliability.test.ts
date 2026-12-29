@@ -1897,6 +1897,7 @@ describe("watchEvents filters", () => {
       { body: message("1", ME) },
       { body: control("ThreadActivity/MemberConsumptionHorizonUpdate", ALICE) },
       { body: control("Control/Typing", ALICE) },
+      { body: control("Event/Call", ALICE) },
       { body: message("2", ALICE) },
       { body: message("3", ALICE) },
     ];
