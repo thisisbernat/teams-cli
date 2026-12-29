@@ -1919,6 +1919,23 @@ describe("watchEvents filters", () => {
     expect(await watchFrames({}, frames)).toHaveLength(5);
   });
 
+  test("fromMe lets through only new messages and typing that are certainly the user's", async () => {
+    const frames = [
+      { path: "unifiedPresenceService", body: {} },
+      { body: message("1", ALICE) },
+      { body: control("Control/Typing", ALICE) },
+      { body: { resourceType: "NewMessage", resource: { id: "2", messagetype: "Text", content: "no sender" } } },
+      { body: message("3", ME, "MessageUpdate") },
+      { body: control("Control/Typing", ME) },
+      { body: message("4", ME.toUpperCase()) },
+    ];
+    expect(await watchFrames({ fromMe: true }, frames)).toEqual(["typing", "new_message:4"]);
+    expect(await watchFrames({ fromMe: true, kinds: ["new_message"], once: true }, frames)).toEqual([
+      "new_message:4",
+    ]);
+    await expect(watchFrames({ fromMe: true }, [], "")).rejects.toThrow("Could not determine your user ID");
+  });
+
   test("kinds limits which events are emitted, presence included", async () => {
     const frames = [
       { path: "unifiedPresenceService", body: {} },
@@ -2133,6 +2150,17 @@ describe("watchEvents gaps", () => {
     releaseHistory();
     await w.done;
     expect(w.kinds()).toEqual(["connected", "disconnected", "connected", "new_message:2"]);
+  });
+
+  test("fromMe applies to recovered messages", async () => {
+    const w = startWatch({ fromMe: true }, () => [stored("2", ME), stored("1")]);
+    await w.connect(1);
+    w.sockets[0]!.close(1006);
+    await w.connect(2);
+    await w.until(() => w.kinds().includes("recovered"));
+    await w.stop();
+    expect(w.kinds()).toEqual(["connected", "disconnected", "connected", "new_message:2", "recovered"]);
+    expect(w.events.at(-1)!.recovered_messages).toBe(1);
   });
 
   test("doesn't recover messages from before the watch started", async () => {

@@ -881,6 +881,7 @@ program
   .description("Stream realtime Teams events (messages, edits, typing, presence) over Trouter")
   .option("--conversation <id>", "Only emit events for one conversation ID")
   .option("--kind <kinds>", `Comma-separated kinds: ${WATCH_EVENT_KINDS.join(",")}`, parseWatchKinds)
+  .option("--from-me", "Only messages you send and your own typing")
   .option("--not-from-me", "Skip messages you send and your own typing")
   .option("--timeout <seconds>", "Stop after this many seconds", parseIntOption(1))
   .option("--once", "Exit after the first matching event")
@@ -890,6 +891,7 @@ program
     cmdOpts: {
       conversation?: string;
       kind?: WatchEventKind[];
+      fromMe?: boolean;
       notFromMe?: boolean;
       timeout?: number;
       once?: boolean;
@@ -898,6 +900,12 @@ program
   ) {
     if (cmdOpts.conversation !== undefined && cmdOpts.kind?.every((k) => k === "presence")) {
       this.error("--conversation leaves out presence events: add another kind to --kind, or drop --conversation");
+    }
+    if (cmdOpts.fromMe) {
+      if (cmdOpts.notFromMe) this.error("--from-me can't be combined with --not-from-me");
+      if (cmdOpts.kind && !cmdOpts.kind.some((k) => k === "new_message" || k === "typing")) {
+        this.error("--from-me only lets new_message and typing through: include one of them in --kind");
+      }
     }
     const { session, opts } = makeSession(this);
     const ac = new AbortController();
@@ -909,6 +917,7 @@ program
       await watchEvents(session, {
         conversationId: cmdOpts.conversation,
         kinds: cmdOpts.kind,
+        fromMe: cmdOpts.fromMe,
         notFromMe: cmdOpts.notFromMe,
         timeoutSeconds: cmdOpts.timeout,
         once: cmdOpts.once,

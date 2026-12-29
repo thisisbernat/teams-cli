@@ -132,9 +132,12 @@ teams watch                                   # Stream live Teams events over Tr
 teams watch --conversation <id> --json        # NDJSON stream for one conversation
 teams watch --once --timeout 30 --json --raw  # Wait for one event (include raw Trouter payload)
 teams watch --conversation <id> --kind new_message --not-from-me --once  # Wait for a reply
+teams watch --kind new_message --from-me --json  # Messages you send, from any device
 ```
 
-> `--kind` takes a comma-separated list of `new_message`, `message_update`, `typing`, `read_receipt`, `pins_changed`, `thread_update`, `presence` and `other`. Presence events belong to no conversation, so `--conversation` leaves them out. `--not-from-me` skips the messages you send and your own typing. It keeps updates to your messages, because an update names the message's author rather than who caused it.
+> `--kind` takes a comma-separated list of `new_message`, `message_update`, `typing`, `read_receipt`, `pins_changed`, `thread_update`, `presence` and `other`. Presence events belong to no conversation, so `--conversation` leaves them out. `--not-from-me` skips the messages you send and your own typing. It keeps updates to your messages, because an update names the message's author rather than who caused it. `--from-me` is stricter: only the messages you send and your own typing come through, so text you add later by editing a message doesn't.
+
+> Messages sent with `teams send` are from you too. A script that answers what `--from-me` shows it must not react to its own answers.
 
 > If the connection drops, `teams watch` reconnects and catches up on the messages it missed. They carry `recovered: true` and `sent_at` with `--json`. Typing, presence, read receipts, edits and reactions from the gap are not recovered.
 
