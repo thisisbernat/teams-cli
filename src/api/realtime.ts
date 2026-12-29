@@ -256,7 +256,7 @@ export async function watchEvents(session: TeamsSession, opts: WatchOptions): Pr
     const gapStartedAt = new Date(sinceMs).toISOString();
     for (let attempt = 1; !stopped; attempt++) {
       try {
-        const missed = await fetchMissedMessages(session, {
+        const missed = await fetchMissedMessages(session.withSignal(controller.signal), {
           conversationId: opts.conversationId,
           sinceMs: Math.max(startedAtMs, sinceMs - RECOVERY_MARGIN_MS),
         });
@@ -288,6 +288,7 @@ export async function watchEvents(session: TeamsSession, opts: WatchOptions): Pr
         );
         return;
       } catch (err) {
+        if (stopped) return;
         if (attempt < RECOVERY_ATTEMPTS && !(err instanceof AuthRequiredError)) {
           await sleepAbortable(reconnectBaseMs * 2 ** (attempt - 1), controller.signal);
           continue;
