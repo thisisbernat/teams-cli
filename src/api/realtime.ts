@@ -255,6 +255,8 @@ export async function watchEvents(session: TeamsSession, opts: WatchOptions): Pr
           conversationId: opts.conversationId,
           sinceMs: Math.max(startedAtMs, sinceMs - RECOVERY_MARGIN_MS),
         });
+        // A stop partway leaves what was read so far, and none of it can go out any more.
+        if (stopped) return;
         let count = 0;
         for (const m of missed.messages) {
           const emitted = emit({

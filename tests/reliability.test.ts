@@ -1963,7 +1963,7 @@ describe("watchEvents gaps", () => {
     originalarrivaltime: new Date(atMs).toISOString(),
   });
 
-  /** A watch on one chat whose history the test controls. */
+  /** A watch on one chat, or on two without `conversationId`, whose history the test controls. */
   function startWatch(opts: Partial<WatchOptions> = {}, history: (signal?: AbortSignal) => unknown[] | Promise<unknown[]> = () => []) {
     const session = new TeamsSession({ configDir: makeTempDir() });
     session.getToken = async () => `x.${Buffer.from(JSON.stringify({ oid: ME })).toString("base64url")}.x`;
@@ -1972,7 +1972,8 @@ describe("watchEvents gaps", () => {
     session.request = (async (url: string, _scope: unknown, opts?: { signal?: AbortSignal }) => {
       const reading = url.includes("/messages");
       if (reading) reads++;
-      const body = reading ? { messages: await history(opts?.signal) } : {};
+      const conversations = [CHAT, "19:d@thread.v2"].map((id) => ({ id, threadProperties: { topic: id } }));
+      const body = reading ? { messages: await history(opts?.signal) } : { conversations, value: [] };
       return { status: 200, headers: new Headers(), body, retryAfter: null };
     }) as TeamsSession["request"];
 
@@ -2205,6 +2206,22 @@ describe("watchEvents gaps", () => {
     expect(signals[0]?.aborted).toBe(false);
     await w.stop();
     expect(signals[0]?.aborted).toBe(true);
+  });
+
+  test("stopping with some chats already read reports no recovery", async () => {
+    const statuses: string[] = [];
+    let reads = 0;
+    const w = startWatch({ conversationId: undefined, onStatus: (msg) => statuses.push(msg) }, (signal) => {
+      if (++reads === 1) return [stored("1", ALICE, Date.now() + 1_000)];
+      return new Promise((_, reject) => signal!.addEventListener("abort", () => reject(signal!.reason)));
+    });
+    await w.connect(1);
+    w.sockets[0]!.close(1006);
+    await w.connect(2);
+    await w.until(() => reads === 2);
+    await w.stop();
+    await Bun.sleep(10);
+    expect(statuses.filter((msg) => /recover/i.test(msg))).toEqual([]);
   });
 
   test("doesn't read messages when they are filtered out", async () => {
