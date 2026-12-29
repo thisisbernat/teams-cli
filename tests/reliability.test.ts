@@ -2073,6 +2073,38 @@ describe("watchEvents gaps", () => {
     expect(recovered).toMatchObject({ recovered_messages: 2, complete: true });
   });
 
+  test("keeps the order when the connection drops again during a catch-up", async () => {
+    let releaseHistory = () => {};
+    const historyReady = new Promise<void>((resolve) => (releaseHistory = resolve));
+    const sentAt = Date.now() + 1_000;
+    const catchUps = [[stored("1", ALICE, sentAt)], [stored("3", ALICE, sentAt + 2)]];
+    const w = startWatch({}, async () => {
+      const messages = catchUps.shift()!;
+      await historyReady;
+      return messages;
+    });
+    await w.connect(1);
+    w.sockets[0]!.close(1006);
+    await w.connect(2);
+    w.push(2, stored("2", ALICE, sentAt + 1));
+    await Bun.sleep(10);
+    w.sockets[1]!.close(1006);
+    await w.connect(3);
+    w.push(3, stored("4", ALICE, sentAt + 3));
+    await Bun.sleep(10);
+    releaseHistory();
+    await w.until(() => w.kinds().includes("new_message:4"));
+    await w.stop();
+    expect(w.kinds().slice(5)).toEqual([
+      "new_message:1",
+      "recovered",
+      "new_message:2",
+      "new_message:3",
+      "recovered",
+      "new_message:4",
+    ]);
+  });
+
   test("once ends on a recovered reply, past connection events and own messages", async () => {
     const w = startWatch({ once: true, notFromMe: true, kinds: ["new_message"] }, () => [
       stored("2"),

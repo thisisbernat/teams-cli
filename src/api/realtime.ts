@@ -204,8 +204,8 @@ export async function watchEvents(session: TeamsSession, opts: WatchOptions): Pr
   /** Start of a gap whose messages haven't been recovered yet. */
   let gapStartMs: number | null = null;
   let recovery = Promise.resolve();
-  let recoveriesPending = 0;
-  let held: WatchEvent[] = [];
+  /** Live events waiting for a catch-up: one list per pending catch-up, oldest first. */
+  let held: WatchEvent[][] = [];
   const emittedMessages = new Set<string>();
 
   /** Returns whether the event passed the filters and hadn't been emitted before. */
@@ -240,15 +240,10 @@ export async function watchEvents(session: TeamsSession, opts: WatchOptions): Pr
     return true;
   };
 
-  const releaseHeld = () => {
-    const events = held;
-    held = [];
-    for (const event of events) emit(event);
-  };
-
-  /** Live events wait for a running catch-up, so that messages come out in order. */
+  /** Live events wait for the catch-ups before them, so that messages come out in order. */
   const deliver = (event: WatchEvent) => {
-    if (recoveriesPending > 0) held.push(event);
+    const latest = held.at(-1);
+    if (latest) latest.push(event);
     else emit(event);
   };
 
@@ -333,17 +328,17 @@ export async function watchEvents(session: TeamsSession, opts: WatchOptions): Pr
       received_at: new Date().toISOString(),
     });
     if (sinceMs === null || (opts.kinds && !opts.kinds.includes("new_message"))) return;
-    recoveriesPending++;
+    held.push([]);
     recovery = recovery
       .then(() => recover(sinceMs))
-      .finally(() => {
-        if (--recoveriesPending === 0) releaseHeld();
-      });
+      .finally(() => held.shift()?.forEach(emit));
   };
 
   const stopAll = () => {
     if (stopped) return;
-    releaseHeld();
+    const events = held.flat();
+    held = [];
+    events.forEach(emit);
     // Releasing an event can stop the watch by itself, with `once`.
     if (stopped) return;
     stopped = true;
