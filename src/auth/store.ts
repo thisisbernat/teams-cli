@@ -242,12 +242,8 @@ export function disablePasswordSaving(profileDir: string): void {
   try {
     const prefs: unknown = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {};
     if (!isRecord(prefs)) return;
-    const profile = isRecord(prefs.profile) ? prefs.profile : {};
-    if (prefs.credentials_enable_service === false && profile.password_manager_enabled === false) {
-      return;
-    }
+    if (prefs.credentials_enable_service === false) return;
     prefs.credentials_enable_service = false;
-    prefs.profile = { ...profile, password_manager_enabled: false };
     mkdirSync(defaultDir, { recursive: true, mode: 0o700 });
     writeFileSync(tmpPath, JSON.stringify(prefs), { mode: 0o600 });
     renameSync(tmpPath, path);

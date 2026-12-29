@@ -415,10 +415,7 @@ Bun.serve({
   test("turns off password saving in a new profile", async () => {
     const dir = tempDir();
     const prefs = await preferencesAfterLaunch(dir, join(dir, "profile"));
-    expect(JSON.parse(prefs!)).toEqual({
-      credentials_enable_service: false,
-      profile: { password_manager_enabled: false },
-    });
+    expect(JSON.parse(prefs!)).toEqual({ credentials_enable_service: false });
   });
 
   test("turns off password saving in an existing managed profile and keeps its other preferences", async () => {
@@ -431,7 +428,7 @@ Bun.serve({
     const prefs = await preferencesAfterLaunch(dir, profileWith(dir, before, true));
     expect(JSON.parse(prefs!)).toEqual({
       credentials_enable_service: false,
-      profile: { name: "Person 1", password_manager_enabled: false },
+      profile: { name: "Person 1" },
       intl: { selected_languages: "en" },
     });
   });
