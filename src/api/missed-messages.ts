@@ -1,5 +1,5 @@
-import type { TeamsSession } from "../auth/session";
-import { ChatsClient, type RecentConversationFailure } from "./chats";
+import { TeamsApiError, type TeamsSession } from "../auth/session";
+import { ChatsClient } from "./chats";
 import type { MessageView } from "./message-parser";
 
 const MAX_MESSAGES = 1_000;
@@ -15,7 +15,20 @@ export interface MissedMessages {
   retryableError?: string;
 }
 
+/** Throws only when trying again may work. */
 export async function fetchMissedMessages(
+  session: TeamsSession,
+  opts: { sinceMs: number; conversationId?: string },
+): Promise<MissedMessages> {
+  try {
+    return await readMissedMessages(session, opts);
+  } catch (err) {
+    if (err instanceof TeamsApiError && !mayWorkLater(err)) return { messages: [], complete: false };
+    throw err;
+  }
+}
+
+async function readMissedMessages(
   session: TeamsSession,
   opts: { sinceMs: number; conversationId?: string },
 ): Promise<MissedMessages> {
@@ -39,6 +52,7 @@ export async function fetchMissedMessages(
     maxLimit: MAX_MESSAGES,
     maxChatCandidates: MAX_CONVERSATIONS,
     maxChannelCandidates: MAX_CONVERSATIONS,
+    neverThrowFailures: true,
   });
   const failed = res.failed_conversations ?? [];
   const retryable = failed.find(mayWorkLater);
@@ -49,7 +63,7 @@ export async function fetchMissedMessages(
   };
 }
 
-/** Without a status, the request never got an answer. */
-function mayWorkLater({ status }: RecentConversationFailure): boolean {
-  return status === undefined || status === 408 || status === 429 || status >= 500;
+/** Without a status, the request never got an answer. A 401 is about the sign-in, not the conversation. */
+function mayWorkLater({ status }: { status?: number }): boolean {
+  return status === undefined || status === 401 || status === 408 || status === 429 || status >= 500;
 }

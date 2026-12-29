@@ -640,11 +640,30 @@ export class ChatsClient {
     };
   }
 
-  private async listChannelsInternal(opts: { teamFilter?: string } = {}): Promise<{
+  private async listChannelsInternal(
+    opts: { teamFilter?: string; neverThrowFailures?: boolean } = {},
+  ): Promise<{
     channels: ChannelSummary[];
     failedTeams: RecentConversationFailure[];
   }> {
-    const teams = await this.graph.joinedTeams();
+    let teams: Awaited<ReturnType<GraphClient["joinedTeams"]>>;
+    try {
+      teams = await this.graph.joinedTeams();
+    } catch (err) {
+      if (!opts.neverThrowFailures || err instanceof AuthRequiredError) throw err;
+      return {
+        channels: [],
+        failedTeams: [
+          {
+            conversation_id: "",
+            conversation: "Your teams",
+            kind: "channel",
+            error: err instanceof Error ? err.message : String(err),
+            ...(err instanceof TeamsApiError ? { status: err.status } : {}),
+          },
+        ],
+      };
+    }
     const filter = opts.teamFilter?.trim().toLowerCase();
     const matchingTeams = filter
       ? teams.filter(
@@ -690,7 +709,7 @@ export class ChatsClient {
       for (const list of batch) channels.push(...list);
     }
 
-    if (matchingTeams.length > 0 && failedTeams.length === matchingTeams.length) {
+    if (!opts.neverThrowFailures && matchingTeams.length > 0 && failedTeams.length === matchingTeams.length) {
       throw summarizeAllFailuresError("channels", matchingTeams.length, rawErrors);
     }
 
@@ -881,6 +900,8 @@ export class ChatsClient {
     maxChatCandidates?: number;
     maxChannelCandidates?: number;
     maxLimit?: number;
+    /** List teams and conversations that failed in the result, even when all of them did. */
+    neverThrowFailures?: boolean;
   } = {}): Promise<RecentMessagesResult> {
     const limit = Math.max(1, Math.min(opts.limit ?? 50, opts.maxLimit ?? 200));
     const cursorData = opts.cursor ? decodeRecentCursor(opts.cursor) : null;
@@ -944,7 +965,9 @@ export class ChatsClient {
     }
 
     if (wanted.has("channel")) {
-      const { channels, failedTeams } = await this.listChannelsInternal();
+      const { channels, failedTeams } = await this.listChannelsInternal({
+        neverThrowFailures: opts.neverThrowFailures,
+      });
       failedConversations.push(...failedTeams);
 
       const sortedChannels = [...channels]
@@ -1038,7 +1061,7 @@ export class ChatsClient {
       for (const list of batch) allItems.push(...list);
     }
 
-    if (candidates.length > 0 && rawCandidateErrors.length === candidates.length) {
+    if (!opts.neverThrowFailures && candidates.length > 0 && rawCandidateErrors.length === candidates.length) {
       throw summarizeAllFailuresError("messages", candidates.length, rawCandidateErrors);
     }
 

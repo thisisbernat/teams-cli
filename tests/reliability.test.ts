@@ -2372,11 +2372,73 @@ describe("watchEvents gaps", () => {
     };
     try {
       expect(await failWith(403)).toEqual({ messages: [], complete: false });
-      for (const status of [undefined, 429, 503]) {
+      for (const status of [undefined, 401, 429, 503]) {
         expect(await failWith(status)).toMatchObject({ complete: false, retryableError: "Chat: no" });
       }
     } finally {
       ChatsClient.prototype.recentMessages = original;
     }
+  });
+
+  test("a refused conversation closes the gap as incomplete, and checkpoints go on", async () => {
+    for (const status of [403, 404]) {
+      const w = startWatch({ sinceMs: Date.now() - 1_000 }, () => {
+        throw new TeamsApiError(status, "https://x", null);
+      });
+      await w.connect(1);
+      await w.until(() => w.checkpoints.length > 0);
+      await w.stop();
+      expect(w.reads()).toBe(1);
+      expect(w.events.at(-1)).toMatchObject({ event_kind: "recovered", complete: false });
+      expect(w.events.at(-1)!.retrying).toBeUndefined();
+    }
+  });
+
+  describe("catching up on all conversations", () => {
+    const now = Date.now();
+    /** `fail` gives the status a URL is refused with, if any. */
+    const catchUp = (fail: (url: string) => number | undefined) => {
+      const session = new TeamsSession({ configDir: makeTempDir() });
+      session.getRegion = async () => "emea";
+      session.request = (async (url: string) => {
+        const status = fail(url);
+        if (status) throw new TeamsApiError(status, url, null);
+        const body = url.includes("/joinedTeams")
+          ? { value: [{ id: "t1", displayName: "Team 1" }, { id: "t2", displayName: "Team 2" }] }
+          : url.includes("/channels?")
+            ? { value: [] }
+            : url.includes("/messages?")
+              ? { messages: [stored("1", ALICE, now)] }
+              : {
+                  conversations: ["a", "b"].map((id) => ({
+                    id: `19:${id}@thread.v2`,
+                    threadProperties: { threadType: "chat", topic: id },
+                    lastMessage: stored("1", ALICE, now),
+                  })),
+                };
+        return { status: 200, headers: new Headers(), body, retryAfter: null };
+      }) as TeamsSession["request"];
+      return fetchMissedMessages(session, { sinceMs: now - 60_000 });
+    };
+
+    test("gives up when every conversation is refused, even for different reasons", async () => {
+      const res = await catchUp((url) => (url.includes("/messages?") ? (url.includes("19%3Aa") ? 403 : 404) : undefined));
+      expect(res).toEqual({ messages: [], complete: false });
+    });
+
+    test("still reads the chats when the teams or their channels are refused", async () => {
+      for (const path of ["/joinedTeams", "/channels?"]) {
+        const res = await catchUp((url) => (url.includes(path) ? 403 : undefined));
+        expect(res.messages).toHaveLength(2);
+        expect(res).toMatchObject({ complete: false });
+        expect(res.retryableError).toBeUndefined();
+      }
+    });
+
+    test("keeps what it read and tries again when the teams fail for now", async () => {
+      const res = await catchUp((url) => (url.includes("/joinedTeams") ? 503 : undefined));
+      expect(res.messages).toHaveLength(2);
+      expect(res.retryableError).toStartWith("Your teams: ");
+    });
   });
 });
