@@ -1,6 +1,6 @@
 import { PRESENCE, SCOPES } from "../auth/scopes";
 import type { TeamsSession } from "../auth/session";
-import { decodeJwtClaims } from "../auth/store";
+import { userIdFromToken } from "../auth/store";
 import { GraphClient, isUserId } from "./graph";
 import { escapeHtml, htmlToReadableText } from "./markdown";
 import { UnexpectedResponseError } from "./validate";
@@ -130,10 +130,7 @@ export class PresenceClient {
   }
 
   async get(): Promise<PresenceView> {
-    // The token's own oid, not the cached account's: in a guest tenant the two differ.
-    const oid = decodeJwtClaims(await this.session.getToken(SCOPES.presence))?.oid;
-    if (!oid) throw new Error("Could not determine your user id from the presence token");
-    const mri = `8:orgid:${oid}`;
+    const mri = `8:orgid:${userIdFromToken(await this.session.getToken(SCOPES.presence))}`;
     return parsePresence(await this.fetchPresence([mri]), mri);
   }
 
