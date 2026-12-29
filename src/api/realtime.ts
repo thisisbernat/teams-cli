@@ -93,16 +93,10 @@ export function isValidTrouterHost(host: string): boolean {
   );
 }
 
+/** `kind:id:endpoint[:data]`. Teams leaves out the last colon when there is no data, as in `1::`. */
 export function parseTrouterFrame(text: string): { kind: string; data: string } | null {
-  const c1 = text.indexOf(":");
-  if (c1 !== 1) return null;
-  const kind = text[0]!;
-  if (kind < "0" || kind > "9") return null;
-  const c2 = text.indexOf(":", c1 + 1);
-  if (c2 < 0) return null;
-  const c3 = text.indexOf(":", c2 + 1);
-  if (c3 < 0) return null;
-  return { kind, data: text.slice(c3 + 1) };
+  const match = /^(\d):[^:]*:[^:]*(?::([\s\S]*))?$/.exec(text);
+  return match ? { kind: match[1]!, data: match[2] ?? "" } : null;
 }
 
 function extractConversationId(resource: Record<string, unknown>): string | undefined {
