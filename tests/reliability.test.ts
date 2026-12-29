@@ -16,6 +16,7 @@ import {
   readResponseBytesWithLimit,
 } from "../src/api/ams";
 import { ChatsClient } from "../src/api/chats";
+import { fetchMissedMessages } from "../src/api/missed-messages";
 import { isConnectionEvent, watchEvents, type WatchEvent, type WatchOptions, type WatchWebSocket } from "../src/api/realtime";
 import { waitForCdpReady } from "../src/auth/browser";
 import { SCOPES, scopeKey } from "../src/auth/scopes";
@@ -1996,6 +1997,7 @@ describe("watchEvents gaps", () => {
 
     const sockets: FakeWebSocket[] = [];
     const events: WatchEvent[] = [];
+    const checkpoints: WatchEvent[] = [];
     const ac = new AbortController();
     const done = watchEvents(session, {
       conversationId: CHAT,
@@ -2007,7 +2009,7 @@ describe("watchEvents gaps", () => {
         sockets.push(ws);
         return ws;
       },
-      onEvent: (ev) => events.push(ev),
+      onEvent: (ev) => (ev.event_kind === "checkpoint" ? checkpoints : events).push(ev),
     });
     const until = async (condition: () => boolean) => {
       for (let i = 0; i < 400 && !condition(); i++) await Bun.sleep(5);
@@ -2015,6 +2017,7 @@ describe("watchEvents gaps", () => {
     };
     return {
       events,
+      checkpoints,
       sockets,
       done,
       until,
@@ -2079,6 +2082,8 @@ describe("watchEvents gaps", () => {
     ]);
     const [first, , lost, back, message, , recovered] = w.events;
     expect(first!.gap_started_at).toBeUndefined();
+    expect(w.events[1]).toMatchObject({ sent_at: seen.originalarrivaltime });
+    expect(w.events[1]!.recovered).toBeUndefined();
     expect(lost!.reason).toContain("1006");
     expect(back!.gap_started_at).toBe(lost!.gap_started_at!);
     expect(message).toMatchObject({
@@ -2261,5 +2266,91 @@ describe("watchEvents gaps", () => {
     await w.stop();
     expect(w.reads()).toBe(0);
     expect(w.kinds()).toEqual(["connected", "disconnected", "connected"]);
+  });
+
+  test("sinceMs catches up on start, with the margin and no further", async () => {
+    const sinceMs = Date.now() - 60_000;
+    const w = startWatch({ sinceMs }, () => [
+      stored("4", ALICE, sinceMs + 30_000),
+      stored("3", ALICE, sinceMs - 5_000),
+      stored("2", ALICE, sinceMs - 15_000),
+    ]);
+    await w.connect(1);
+    await w.until(() => w.checkpoints.length > 0);
+    await w.stop();
+    expect(w.kinds()).toEqual(["connected", "new_message:3", "new_message:4", "recovered"]);
+    expect(w.events[0]!.gap_started_at).toBe(new Date(sinceMs).toISOString());
+    expect(Date.parse(w.checkpoints[0]!.delivered_until!)).toBeGreaterThan(sinceMs + 59_000);
+  });
+
+  test("sends checkpoints whatever the filters, and none while disconnected", async () => {
+    const w = startWatch({ checkpointIntervalMs: 15, kinds: ["typing"], once: true, reconnectBaseDelayMs: 80 });
+    await w.connect(1);
+    await w.until(() => w.checkpoints.length >= 3);
+    w.sockets[0]!.close(1006);
+    await w.until(() => w.kinds().includes("disconnected"));
+    const before = w.checkpoints.length;
+    await Bun.sleep(50);
+    expect(w.checkpoints).toHaveLength(before);
+    await w.connect(2);
+    await w.until(() => w.checkpoints.length > before);
+    await w.stop();
+  });
+
+  test("a failed catch-up holds checkpoints back and is retried without a reconnect", async () => {
+    let failing = true;
+    const w = startWatch({ sinceMs: Date.now() - 1_000, checkpointIntervalMs: 15, reconnectBaseDelayMs: 1 }, () => {
+      if (failing) throw new Error("history down");
+      return [stored("1")];
+    });
+    await w.connect(1);
+    // Two rounds of three attempts, reported once.
+    await w.until(() => w.reads() >= 6);
+    w.push(1, stored("2", ALICE, Date.now() + 1_000));
+    await w.until(() => w.kinds().includes("new_message:2"));
+    expect(w.checkpoints).toHaveLength(0);
+    expect(w.events.filter((e) => e.event_kind === "recovered")).toMatchObject([
+      { complete: false, retrying: true, error: "history down" },
+    ]);
+
+    failing = false;
+    await w.until(() => w.checkpoints.length > 0);
+    await w.stop();
+    expect(w.kinds()).toContain("new_message:1");
+    expect(w.events.at(-1)).toMatchObject({ event_kind: "recovered", complete: true });
+    expect(w.sockets).toHaveLength(1);
+  });
+
+  test("a gap over the limit is reported incomplete, and checkpoints go on", async () => {
+    const sinceMs = Date.now() - 10_000;
+    const w = startWatch({ sinceMs }, () =>
+      Array.from({ length: 1_200 }, (_, i) => stored(String(5_000 - i), ALICE, sinceMs + 5_000 - i)),
+    );
+    await w.connect(1);
+    await w.until(() => w.checkpoints.length > 0);
+    await w.stop();
+    const recovered = w.events.at(-1)!;
+    expect(recovered).toMatchObject({ event_kind: "recovered", recovered_messages: 1_000, complete: false });
+    expect(recovered.retrying).toBeUndefined();
+  });
+
+  test("retries only conversations that may work later", async () => {
+    const original = ChatsClient.prototype.recentMessages;
+    const failWith = (status?: number) => {
+      ChatsClient.prototype.recentMessages = async () => ({
+        messages: [],
+        next_cursor: null,
+        failed_conversations: [{ conversation_id: "c", conversation: "Chat", kind: "chat", error: "no", status }],
+      });
+      return fetchMissedMessages(new TeamsSession({ configDir: makeTempDir() }), { sinceMs: 0 });
+    };
+    try {
+      expect(await failWith(403)).toEqual({ messages: [], complete: false });
+      for (const status of [undefined, 429, 503]) {
+        expect(await failWith(status)).toMatchObject({ complete: false, retryableError: "Chat: no" });
+      }
+    } finally {
+      ChatsClient.prototype.recentMessages = original;
+    }
   });
 });

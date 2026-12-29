@@ -1,15 +1,18 @@
 import type { TeamsSession } from "../auth/session";
-import { ChatsClient } from "./chats";
+import { ChatsClient, type RecentConversationFailure } from "./chats";
 import type { MessageView } from "./message-parser";
 
-/** The most messages `readMessages` and `recentMessages` return at once. */
-const MAX_MESSAGES = 200;
+const MAX_MESSAGES = 1_000;
+/** Of each sort, chats and channels. Only those active since the gap began are read. */
+const MAX_CONVERSATIONS = 80;
 
 export interface MissedMessages {
   /** Oldest first. */
   messages: Array<MessageView & { conversation_id: string }>;
   /** False when a limit or a failed conversation may have left messages out. */
   complete: boolean;
+  /** Set when some conversations failed in a way that trying again may fix. */
+  retryableError?: string;
 }
 
 export async function fetchMissedMessages(
@@ -19,15 +22,34 @@ export async function fetchMissedMessages(
   const client = new ChatsClient(session);
   if (opts.conversationId) {
     const conversationId = opts.conversationId;
-    const res = await client.readMessages({ conversationId, sinceMs: opts.sinceMs, limit: MAX_MESSAGES });
+    const res = await client.readMessages({
+      conversationId,
+      sinceMs: opts.sinceMs,
+      limit: MAX_MESSAGES,
+      maxLimit: MAX_MESSAGES,
+    });
     return {
       messages: res.messages.map((m) => ({ ...m, conversation_id: conversationId })),
       complete: !res.truncated && res.messages.length < MAX_MESSAGES,
     };
   }
-  const res = await client.recentMessages({ since: new Date(opts.sinceMs), limit: MAX_MESSAGES });
+  const res = await client.recentMessages({
+    since: new Date(opts.sinceMs),
+    limit: MAX_MESSAGES,
+    maxLimit: MAX_MESSAGES,
+    maxChatCandidates: MAX_CONVERSATIONS,
+    maxChannelCandidates: MAX_CONVERSATIONS,
+  });
+  const failed = res.failed_conversations ?? [];
+  const retryable = failed.find(mayWorkLater);
   return {
     messages: res.messages.reverse(),
-    complete: !res.truncated && !res.next_cursor && !res.failed_conversations?.length,
+    complete: !res.truncated && !res.next_cursor && failed.length === 0,
+    ...(retryable ? { retryableError: `${retryable.conversation}: ${retryable.error}` } : {}),
   };
+}
+
+/** Without a status, the request never got an answer. */
+function mayWorkLater({ status }: RecentConversationFailure): boolean {
+  return status === undefined || status === 408 || status === 429 || status >= 500;
 }

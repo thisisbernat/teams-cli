@@ -711,8 +711,9 @@ export class ChatsClient {
     beforeTimeMs?: number;
     beforeCursorMessageId?: string;
     beforeCursorConversationId?: string;
+    maxLimit?: number;
   }): Promise<{ conversation_id: string; messages: MessageView[]; truncated?: boolean }> {
-    return this.readMessagesInternal(opts, 200);
+    return this.readMessagesInternal(opts, opts.maxLimit ?? 200);
   }
 
   private async readMessagesInternal(
@@ -879,8 +880,9 @@ export class ChatsClient {
     cursor?: string;
     maxChatCandidates?: number;
     maxChannelCandidates?: number;
+    maxLimit?: number;
   } = {}): Promise<RecentMessagesResult> {
-    const limit = Math.max(1, Math.min(opts.limit ?? 50, 200));
+    const limit = Math.max(1, Math.min(opts.limit ?? 50, opts.maxLimit ?? 200));
     const cursorData = opts.cursor ? decodeRecentCursor(opts.cursor) : null;
     const since = cursorData
       ? new Date(cursorData.sinceMs)

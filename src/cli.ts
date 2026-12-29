@@ -883,6 +883,7 @@ program
   .option("--kind <kinds>", `Comma-separated kinds: ${WATCH_EVENT_KINDS.join(",")}`, parseWatchKinds)
   .option("--from-me", "Only messages you send and your own typing")
   .option("--not-from-me", "Skip messages you send and your own typing")
+  .option("--since <time>", "First catch up on messages sent since then (ISO 8601 or a duration such as 30m)")
   .option("--timeout <seconds>", "Stop after this many seconds", parseIntOption(1))
   .option("--once", "Exit after the first matching event")
   .option("--raw", "Include raw Trouter payload (with --json)")
@@ -893,6 +894,7 @@ program
       kind?: WatchEventKind[];
       fromMe?: boolean;
       notFromMe?: boolean;
+      since?: string;
       timeout?: number;
       once?: boolean;
       raw?: boolean;
@@ -907,6 +909,8 @@ program
         this.error("--from-me only lets new_message and typing through: include one of them in --kind");
       }
     }
+    const since = cmdOpts.since === undefined ? undefined : parseSinceOrDate(cmdOpts.since, "past");
+    if (since && since.getTime() > Date.now()) this.error("--since can't be in the future");
     const { session, opts } = makeSession(this);
     const ac = new AbortController();
     const onSig = () => ac.abort();
@@ -919,6 +923,7 @@ program
         kinds: cmdOpts.kind,
         fromMe: cmdOpts.fromMe,
         notFromMe: cmdOpts.notFromMe,
+        sinceMs: since?.getTime(),
         timeoutSeconds: cmdOpts.timeout,
         once: cmdOpts.once,
         includeRaw: cmdOpts.raw,
