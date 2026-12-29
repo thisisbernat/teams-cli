@@ -3,7 +3,10 @@ import { ChatsClient } from "./chats";
 import type { MessageView } from "./message-parser";
 
 const MAX_MESSAGES = 1_000;
-/** Of each sort, chats and channels. Only those active since the gap began are read. */
+/**
+ * Of each sort, chats and channels. Those active since the gap began are read, and so are channels
+ * whose last activity is unknown, so many channels can make a catch-up incomplete by themselves.
+ */
 const MAX_CONVERSATIONS = 80;
 
 export interface MissedMessages {
