@@ -107,6 +107,7 @@ export interface WatchOptions {
   /** Start by catching up on the messages sent since this time. */
   sinceMs?: number;
   timeoutSeconds?: number;
+  /** Stop after the first event, not counting messages sent at or before `sinceMs`. */
   once?: boolean;
   includeRaw?: boolean;
   signal?: AbortSignal;
@@ -249,7 +250,13 @@ export async function watchEvents(session: TeamsSession, opts: WatchOptions): Pr
       }
     }
     opts.onEvent(event);
-    if (opts.once && !aboutConnection) {
+    // The margin before `sinceMs` brings in messages older than the one being waited for.
+    const tooOld =
+      kind === "new_message" &&
+      opts.sinceMs !== undefined &&
+      event.sent_at !== undefined &&
+      Date.parse(event.sent_at) <= opts.sinceMs;
+    if (opts.once && !aboutConnection && !tooOld) {
       // This was the one event asked for.
       held = [];
       stopAll();
