@@ -2049,6 +2049,23 @@ describe("watchEvents gaps", () => {
     expect(w.kinds()).toEqual(["connected", "disconnected", "connected", "new_message:2"]);
   });
 
+  test("once ends on a recovered message without emitting one that arrived meanwhile", async () => {
+    let releaseHistory = () => {};
+    const historyReady = new Promise<void>((resolve) => (releaseHistory = resolve));
+    const w = startWatch({ once: true }, async () => {
+      await historyReady;
+      return [stored("2")];
+    });
+    await w.connect(1);
+    w.sockets[0]!.close(1006);
+    await w.connect(2);
+    w.push(2, stored("3"));
+    await Bun.sleep(10);
+    releaseHistory();
+    await w.done;
+    expect(w.kinds()).toEqual(["connected", "disconnected", "connected", "new_message:2"]);
+  });
+
   test("doesn't recover messages from before the watch started", async () => {
     const w = startWatch({}, () => [stored("1", ALICE, Date.now() - 5_000)]);
     await w.connect(1);
