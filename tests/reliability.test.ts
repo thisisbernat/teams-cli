@@ -1642,6 +1642,42 @@ describe("AmsClient download security and streaming limits", () => {
   });
 });
 
+describe("TeamsSession request cancellation", () => {
+  test("an abort ends a pending request, a wait to retry, and any later request", async () => {
+    const session = new TeamsSession({ configDir: makeTempDir() });
+    session.getToken = async () => "tok-1";
+    const url = "https://teams.cloud.microsoft/api/x";
+    const originalFetch = globalThis.fetch;
+    let fetchCalls = 0;
+    const abortDuring = async (answer: (init?: RequestInit) => Promise<Response>) => {
+      globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+        fetchCalls++;
+        return answer(init);
+      }) as unknown as typeof fetch;
+      const ac = new AbortController();
+      const stoppable = session.withSignal(ac.signal);
+      const request = stoppable.request(url, SCOPES.ic3);
+      setTimeout(() => ac.abort(), 10);
+      await expect(request).rejects.toThrow(/abort/i);
+      return stoppable;
+    };
+    try {
+      await abortDuring(
+        (init) =>
+          new Promise((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason))),
+      );
+      const stopped = await abortDuring(
+        async () => new Response(null, { status: 429, headers: { "Retry-After": "30" } }),
+      );
+      expect(fetchCalls).toBe(2);
+      await expect(stopped.request(url, SCOPES.ic3)).rejects.toThrow(/abort/i);
+      expect(fetchCalls).toBe(2);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
 describe("TeamsSession 429 retry idempotency", () => {
   test("does not retry non-idempotent POST on 429, but retries idempotent POST", async () => {
     const dir = makeTempDir();
@@ -1928,15 +1964,15 @@ describe("watchEvents gaps", () => {
   });
 
   /** A watch on one chat whose history the test controls. */
-  function startWatch(opts: Partial<WatchOptions> = {}, history: () => unknown[] | Promise<unknown[]> = () => []) {
+  function startWatch(opts: Partial<WatchOptions> = {}, history: (signal?: AbortSignal) => unknown[] | Promise<unknown[]> = () => []) {
     const session = new TeamsSession({ configDir: makeTempDir() });
     session.getToken = async () => `x.${Buffer.from(JSON.stringify({ oid: ME })).toString("base64url")}.x`;
     session.getAuthz = async () => ({ skypeToken: "sk", expiresAt: Date.now() + 3_600_000, region: "emea" });
     let reads = 0;
-    session.request = (async (url: string) => {
+    session.request = (async (url: string, _scope: unknown, opts?: { signal?: AbortSignal }) => {
       const reading = url.includes("/messages");
       if (reading) reads++;
-      const body = reading ? { messages: await history() } : {};
+      const body = reading ? { messages: await history(opts?.signal) } : {};
       return { status: 200, headers: new Headers(), body, retryAfter: null };
     }) as TeamsSession["request"];
 
@@ -2122,6 +2158,21 @@ describe("watchEvents gaps", () => {
     expect(w.kinds()).not.toContain("new_message:9");
     await w.stop();
     expect(w.kinds()).toContain("new_message:9");
+  });
+
+  test("stopping during a catch-up cancels its requests", async () => {
+    const signals: Array<AbortSignal | undefined> = [];
+    const w = startWatch({}, (signal) => {
+      signals.push(signal);
+      return new Promise(() => {});
+    });
+    await w.connect(1);
+    w.sockets[0]!.close(1006);
+    await w.connect(2);
+    await w.until(() => signals.length === 1);
+    expect(signals[0]?.aborted).toBe(false);
+    await w.stop();
+    expect(signals[0]?.aborted).toBe(true);
   });
 
   test("doesn't read messages when they are filtered out", async () => {

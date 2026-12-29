@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { launchBrowser, type ManagedBrowser } from "./browser";
 import {
   CdpConnection,
@@ -112,6 +113,7 @@ export interface ApiRequestOptions {
    * when the request may have gone through (timeout, dropped connection, HTTP 408 or 5xx).
    */
   unconfirmedMessage?: string;
+  signal?: AbortSignal;
 }
 
 export interface ApiResponse<T = unknown> {
@@ -627,6 +629,16 @@ export class TeamsSession {
   }
 
   /**
+   * This same session, except that `signal` cancels every request made through it. A token refresh
+   * already running still finishes, since it holds the refresh lock and a browser.
+   */
+  withSignal(signal: AbortSignal): TeamsSession {
+    const session: TeamsSession = Object.create(this);
+    session.request = (url, scope, opts) => this.request(url, scope, { ...opts, signal });
+    return session;
+  }
+
+  /**
    * Sends an authenticated HTTP request directly from Bun using the acquired MSAL Bearer token.
    * Retries once with a forced token refresh on HTTP 401 and backs off on HTTP 429.
    */
@@ -654,6 +666,7 @@ export class TeamsSession {
     };
 
     while (true) {
+      opts.signal?.throwIfAborted();
       const headers = new Headers(opts.headers);
       const shouldForce = forceRefresh;
       forceRefresh = false;
@@ -686,7 +699,7 @@ export class TeamsSession {
         headers,
         body: bodyInit,
         redirect: "manual",
-        signal: AbortSignal.timeout(30_000),
+        signal: AbortSignal.any([AbortSignal.timeout(30_000), ...(opts.signal ? [opts.signal] : [])]),
       }).catch(rethrow);
 
       if (response.status >= 300 && response.status < 400) {
@@ -711,7 +724,7 @@ export class TeamsSession {
         throttleRetries++;
         const waitMs = parseRetryAfterMs(retryAfter) ?? 2000 * throttleRetries;
         this.log(`429 throttled on ${url}, waiting ${waitMs}ms...`);
-        await Bun.sleep(Math.min(waitMs, 30_000));
+        await sleep(Math.min(waitMs, 30_000), undefined, { signal: opts.signal });
         continue;
       }
 
