@@ -87,6 +87,7 @@ describe("CLI argument validation and exit codes", () => {
     ["meetings --days 63", ["meetings", "--days", "63"]],
     ["watch --timeout invalid", ["watch", "--timeout", "invalid"]],
     ["watch --timeout 0", ["watch", "--timeout", "0"]],
+    ["watch --kind invalid", ["watch", "--kind", "invalid"]],
     ["search --offset -1", ["search", "hello", "--offset", "-1"]],
     ["search --scope bogus", ["search", "hello", "--scope", "bogus"]],
     ["auth login --timeout 5", ["auth", "login", "--timeout", "5"]],

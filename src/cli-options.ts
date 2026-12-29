@@ -1,5 +1,6 @@
 import { InvalidArgumentError } from "commander";
 import { PRESENCE_STATES, type PresenceState } from "./api/presence";
+import { WATCH_EVENT_KINDS, type WatchEventKind } from "./api/realtime";
 import type { SearchScope } from "./api/search";
 
 export type RecentKind = "chat" | "channel" | "meeting";
@@ -29,28 +30,36 @@ export function parseIntOption(min: number, max?: number): (raw: string) => numb
   };
 }
 
-export function parseRecentKinds(raw: string): RecentKind[] {
+function parseKinds<K extends string>(raw: string, valid: readonly K[]): K[] {
   const parts = raw.split(",").map((part) => part.trim().toLowerCase());
   if (parts.length === 0 || parts.some((p) => p.length === 0)) {
     throw new InvalidArgumentError(
-      `must be a comma-separated list of: ${VALID_RECENT_KINDS.join(", ")}`,
+      `must be a comma-separated list of: ${valid.join(", ")}`,
     );
   }
-  const seen = new Set<RecentKind>();
-  const result: RecentKind[] = [];
+  const seen = new Set<K>();
+  const result: K[] = [];
   for (const part of parts) {
-    if (!(VALID_RECENT_KINDS as readonly string[]).includes(part)) {
+    if (!(valid as readonly string[]).includes(part)) {
       throw new InvalidArgumentError(
-        `unknown kind "${part}". Valid kinds: ${VALID_RECENT_KINDS.join(", ")}`,
+        `unknown kind "${part}". Valid kinds: ${valid.join(", ")}`,
       );
     }
-    const kind = part as RecentKind;
+    const kind = part as K;
     if (!seen.has(kind)) {
       seen.add(kind);
       result.push(kind);
     }
   }
   return result;
+}
+
+export function parseRecentKinds(raw: string): RecentKind[] {
+  return parseKinds(raw, VALID_RECENT_KINDS);
+}
+
+export function parseWatchKinds(raw: string): WatchEventKind[] {
+  return parseKinds(raw, WATCH_EVENT_KINDS);
 }
 
 export function parseSearchScope(raw: string): SearchScope {

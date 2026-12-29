@@ -5,6 +5,7 @@ import {
   DEFAULT_TROUTER_HOST,
   type TeamsSession,
 } from "../auth/session";
+import { userIdFromToken } from "../auth/store";
 import { extractUserIdFromMri, parseChatsvcMessage, type RawChatsvcMessage } from "./message-parser";
 
 const REGISTRAR_URL = "https://teams.cloud.microsoft/registrar/prod/V2/registrations";
@@ -26,17 +27,21 @@ export interface WatchWebSocket {
   addEventListener(type: "close", listener: (ev: { code?: number }) => void): void;
 }
 
+export const WATCH_EVENT_KINDS = [
+  "new_message",
+  "message_update",
+  "typing",
+  "read_receipt",
+  "pins_changed",
+  "thread_update",
+  "presence",
+  "other",
+] as const;
+
+export type WatchEventKind = (typeof WATCH_EVENT_KINDS)[number];
+
 export interface WatchEvent {
-  event_kind:
-    | "connected"
-    | "new_message"
-    | "message_update"
-    | "typing"
-    | "read_receipt"
-    | "pins_changed"
-    | "thread_update"
-    | "presence"
-    | "other";
+  event_kind: WatchEventKind;
   resource_type?: string;
   conversation_id?: string;
   message_id?: string;
@@ -50,6 +55,13 @@ export interface WatchEvent {
 
 export interface WatchOptions {
   conversationId?: string;
+  /** Only emit these kinds; all of them when omitted. */
+  kinds?: readonly WatchEventKind[];
+  /**
+   * Skip the user's own new messages and typing. Updates to their messages still come through:
+   * an update names the message's author, not whoever caused it.
+   */
+  notFromMe?: boolean;
   timeoutSeconds?: number;
   once?: boolean;
   includeRaw?: boolean;
@@ -110,7 +122,7 @@ function extractConversationId(resource: Record<string, unknown>): string | unde
 function classifyMessagingEvent(
   resourceType: string,
   messageType: string,
-): WatchEvent["event_kind"] {
+): WatchEventKind {
   if (resourceType === "NewMessage") {
     if (messageType.startsWith("Control/Typing") || messageType.startsWith("Control/ClearTyping")) {
       return "typing";
@@ -240,6 +252,7 @@ export async function watchEvents(session: TeamsSession, opts: WatchOptions): Pr
 
       if (stopped) return;
 
+      const myUserId = opts.notFromMe ? userIdFromToken(token) : undefined;
       const correlationId = randomUUID();
       const clientInfo = JSON.stringify({
         cv: CLIENT_VERSION,
@@ -255,6 +268,7 @@ export async function watchEvents(session: TeamsSession, opts: WatchOptions): Pr
         wsUrl,
         host,
         token,
+        myUserId,
         opts,
         signal: controller.signal,
         createWebSocket,
@@ -300,6 +314,8 @@ function runSingleConnection(params: {
   wsUrl: string;
   host: string;
   token: string;
+  /** Set only when the user's own messages and typing must be skipped. */
+  myUserId?: string;
   opts: WatchOptions;
   signal: AbortSignal;
   createWebSocket: (url: string) => WatchWebSocket;
@@ -312,6 +328,7 @@ function runSingleConnection(params: {
     wsUrl,
     host,
     token,
+    myUserId,
     opts,
     signal,
     createWebSocket,
@@ -488,6 +505,7 @@ function runSingleConnection(params: {
           const now = new Date().toISOString();
           if (path === "unifiedPresenceService") {
             if (opts.conversationId) return;
+            if (opts.kinds && !opts.kinds.includes("presence")) return;
             opts.onEvent({
               event_kind: "presence",
               received_at: now,
@@ -502,6 +520,8 @@ function runSingleConnection(params: {
           const messageType = String(resource?.messagetype ?? "");
           const eventKind =
             path === "messaging" ? classifyMessagingEvent(resourceType, messageType) : "other";
+          if (opts.kinds && !opts.kinds.includes(eventKind)) return;
+
           const conversationId = resource
             ? extractConversationId(resource as Record<string, unknown>)
             : undefined;
@@ -528,6 +548,14 @@ function runSingleConnection(params: {
             const senderId = extractUserIdFromMri(resource.from);
             if (senderId) event.sender_id = senderId;
             if (resource.imdisplayname) event.sender = resource.imdisplayname;
+          }
+
+          if (
+            myUserId &&
+            (eventKind === "new_message" || eventKind === "typing") &&
+            event.sender_id?.toLowerCase() === myUserId.toLowerCase()
+          ) {
+            return;
           }
 
           if (opts.includeRaw) {

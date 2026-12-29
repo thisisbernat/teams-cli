@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { SCOPES } from "../auth/scopes";
 import { AuthRequiredError, TeamsApiError, type TeamsSession } from "../auth/session";
-import { decodeJwtClaims } from "../auth/store";
+import { userIdFromToken } from "../auth/store";
 import { AmsClient, validateImageUpload } from "./ams";
 import { allReactionKeysForInput, reactionKeyForInput } from "./emotions";
 import { GraphClient, isUserId, type GraphUser } from "./graph";
@@ -1351,11 +1351,8 @@ export class ChatsClient {
     return { ...(await this.sendMessage(outgoing)), ...recipient(user, !existing) };
   }
 
-  /** From the token, not the cached account: in a guest tenant the two differ. */
   private async myUserId(): Promise<string> {
-    const myId = decodeJwtClaims(await this.session.getToken(SCOPES.ic3))?.oid;
-    if (!myId) throw new Error("Could not determine your user ID from the Teams token.");
-    return myId;
+    return userIdFromToken(await this.session.getToken(SCOPES.ic3));
   }
 
   private async threadsUrl(): Promise<string> {

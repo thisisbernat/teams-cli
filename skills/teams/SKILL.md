@@ -89,7 +89,7 @@ Leave `teams auth logout` and `teams auth token` alone unless the user asks: `lo
 
 ## Watching live events
 
-`teams watch` streams events (`new_message`, `message_update`, `typing`, …) as one JSON object per line and runs until stopped. Bound it with `--once`, `--timeout <seconds>`, or both, and narrow it with `--conversation <id>`; to wait for a reply, run `teams watch --conversation <id> --once --timeout <s> --json` in the background.
+`teams watch` streams events (`new_message`, `message_update`, `typing`, …) as one JSON object per line and runs until stopped. Bound it with `--once`, `--timeout <seconds>`, or both, and narrow it with `--conversation <id>`, `--kind <kinds>` (comma-separated) and `--not-from-me`, which skips the messages the user sends and their typing but keeps updates to their messages. To wait for a reply, run `teams watch --conversation <id> --kind new_message --not-from-me --once --timeout <s> --json` in the background; without the two filters, `--once` also exits on typing, read receipts and the user's own messages.
 
 ## Other tenants
 

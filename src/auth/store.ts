@@ -73,6 +73,13 @@ export function decodeJwtClaims(token: string): JwtClaims | null {
   }
 }
 
+/** The user's ID in the token's tenant. In a guest tenant it differs from the cached account's. */
+export function userIdFromToken(token: string): string {
+  const userId = decodeJwtClaims(token)?.oid;
+  if (!userId) throw new Error("Could not determine your user ID from the Teams token.");
+  return userId;
+}
+
 export function resolveConfigDir(override?: string): string {
   if (override) return override;
   if (process.env.TEAMS_CLI_CONFIG_DIR) return process.env.TEAMS_CLI_CONFIG_DIR;

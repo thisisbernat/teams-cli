@@ -8,7 +8,7 @@ import { ChatsClient, type SendMessageResult, type SendToPersonResult } from "./
 import { FilesClient } from "./api/files";
 import { GraphClient } from "./api/graph";
 import { PresenceClient, PRESENCE_STATES, type PresenceState } from "./api/presence";
-import { watchEvents } from "./api/realtime";
+import { WATCH_EVENT_KINDS, watchEvents, type WatchEventKind } from "./api/realtime";
 import { SearchClient, type SearchScope } from "./api/search";
 import { TranscriptsClient } from "./api/transcripts";
 import { UnexpectedResponseError } from "./api/validate";
@@ -27,6 +27,7 @@ import {
   parseRecentKinds,
   parseSearchScope,
   parseSshHost,
+  parseWatchKinds,
   type RecentKind,
 } from "./cli-options";
 import {
@@ -879,12 +880,21 @@ program
   .command("watch")
   .description("Stream realtime Teams events (messages, edits, typing, presence) over Trouter")
   .option("--conversation <id>", "Only emit events for one conversation ID")
+  .option("--kind <kinds>", `Comma-separated kinds: ${WATCH_EVENT_KINDS.join(",")}`, parseWatchKinds)
+  .option("--not-from-me", "Skip messages you send and your own typing")
   .option("--timeout <seconds>", "Stop after this many seconds", parseIntOption(1))
   .option("--once", "Exit after the first matching event")
   .option("--raw", "Include raw Trouter payload (with --json)")
   .action(async function (
     this: Command,
-    cmdOpts: { conversation?: string; timeout?: number; once?: boolean; raw?: boolean },
+    cmdOpts: {
+      conversation?: string;
+      kind?: WatchEventKind[];
+      notFromMe?: boolean;
+      timeout?: number;
+      once?: boolean;
+      raw?: boolean;
+    },
   ) {
     const { session, opts } = makeSession(this);
     const ac = new AbortController();
@@ -895,6 +905,8 @@ program
     try {
       await watchEvents(session, {
         conversationId: cmdOpts.conversation,
+        kinds: cmdOpts.kind,
+        notFromMe: cmdOpts.notFromMe,
         timeoutSeconds: cmdOpts.timeout,
         once: cmdOpts.once,
         includeRaw: cmdOpts.raw,

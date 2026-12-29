@@ -16,7 +16,7 @@ import {
   readResponseBytesWithLimit,
 } from "../src/api/ams";
 import { ChatsClient } from "../src/api/chats";
-import { watchEvents, type WatchEvent, type WatchWebSocket } from "../src/api/realtime";
+import { watchEvents, type WatchEvent, type WatchOptions, type WatchWebSocket } from "../src/api/realtime";
 import { waitForCdpReady } from "../src/auth/browser";
 import { SCOPES, scopeKey } from "../src/auth/scopes";
 import {
@@ -1814,5 +1814,98 @@ describe("watchEvents frame serialization", () => {
     await run;
     expect(events).toHaveLength(1);
     expect(timeline).toEqual(["register-start", "register-end", "event"]);
+  });
+});
+
+describe("watchEvents filters", () => {
+  const ME = "aaaaaaaa-0000-0000-0000-000000000001";
+  const ALICE = "bbbbbbbb-0000-0000-0000-000000000002";
+
+  const from = (userId: string) =>
+    `https://emea.ng.msg.teams.microsoft.com/v1/users/ME/contacts/8:orgid:${userId}`;
+  const message = (id: string, userId: string, resourceType = "NewMessage") => ({
+    resourceType,
+    resource: { id, messagetype: "Text", content: id, from: from(userId), conversationLink: "x/conversations/19:c" },
+  });
+  const control = (messagetype: string, userId: string) => ({
+    resourceType: "NewMessage",
+    resource: { messagetype, from: from(userId), conversationLink: "x/conversations/19:c" },
+  });
+
+  /** Feeds the frames to a watch and returns what it emitted, as `kind` or `kind:message_id`. */
+  async function watchFrames(
+    opts: Partial<WatchOptions>,
+    frames: Array<{ path?: string; body: unknown }>,
+    oid: string | undefined = ME,
+  ): Promise<string[]> {
+    const session = new TeamsSession({ configDir: makeTempDir() });
+    // The cached account is the home tenant's, which must not be what decides.
+    session.store.updateAccount({ userId: ALICE });
+    session.getToken = async () =>
+      `x.${Buffer.from(JSON.stringify(oid ? { oid } : {})).toString("base64url")}.x`;
+    session.getAuthz = async () => ({ skypeToken: "sk", expiresAt: Date.now() + 3_600_000, region: "emea" });
+
+    const ws = new FakeWebSocket();
+    const ac = new AbortController();
+    const seen: string[] = [];
+    const run = watchEvents(session, {
+      ...opts,
+      signal: ac.signal,
+      createWebSocket: () => ws,
+      onEvent: (ev) => seen.push(ev.message_id ? `${ev.event_kind}:${ev.message_id}` : ev.event_kind),
+    });
+    const settled = run.then(
+      () => null,
+      (err: unknown) => err,
+    );
+    await Bun.sleep(5);
+    frames.forEach(({ path = "messaging", body }, id) =>
+      ws.emit("message", { data: `3:::${JSON.stringify({ id, url: `/v4/f/x/${path}`, body: JSON.stringify(body) })}` }),
+    );
+    await Bun.sleep(10);
+    ac.abort();
+    const err = await settled;
+    if (err) throw err;
+    return seen;
+  }
+
+  test("notFromMe skips own messages and typing, but keeps updates to own messages", async () => {
+    const frames = [
+      { body: message("1", ME.toUpperCase()) },
+      { body: control("Control/Typing", ME) },
+      { body: control("Control/Typing", ALICE) },
+      { body: message("2", ALICE) },
+      { body: message("1", ME, "MessageUpdate") },
+    ];
+    expect(await watchFrames({ notFromMe: true }, frames)).toEqual(["typing", "new_message:2", "message_update:1"]);
+    expect(await watchFrames({}, frames)).toHaveLength(5);
+  });
+
+  test("kinds limits which events are emitted, presence included", async () => {
+    const frames = [
+      { path: "unifiedPresenceService", body: {} },
+      { body: control("Control/Typing", ALICE) },
+      { body: message("1", ALICE) },
+    ];
+    expect(await watchFrames({ kinds: ["new_message"] }, frames)).toEqual(["new_message:1"]);
+    expect(await watchFrames({ kinds: ["presence", "typing"] }, frames)).toEqual(["presence", "typing"]);
+  });
+
+  test("once waits past filtered events for a reply", async () => {
+    const frames = [
+      { path: "unifiedPresenceService", body: {} },
+      { body: message("1", ME) },
+      { body: control("ThreadActivity/MemberConsumptionHorizonUpdate", ALICE) },
+      { body: control("Control/Typing", ALICE) },
+      { body: message("2", ALICE) },
+      { body: message("3", ALICE) },
+    ];
+    expect(await watchFrames({ kinds: ["new_message"], notFromMe: true, once: true }, frames)).toEqual([
+      "new_message:2",
+    ]);
+  });
+
+  test("notFromMe fails when the token doesn't say who the user is", async () => {
+    await expect(watchFrames({ notFromMe: true }, [], "")).rejects.toThrow("Could not determine your user ID");
   });
 });

@@ -131,7 +131,10 @@ teams file <link> [-o ./report.pdf]            # link of a file from `teams read
 teams watch                                   # Stream live Teams events over Trouter
 teams watch --conversation <id> --json        # NDJSON stream for one conversation
 teams watch --once --timeout 30 --json --raw  # Wait for one event (include raw Trouter payload)
+teams watch --conversation <id> --kind new_message --not-from-me --once  # Wait for a reply
 ```
+
+> `--kind` takes a comma-separated list of `new_message`, `message_update`, `typing`, `read_receipt`, `pins_changed`, `thread_update`, `presence` and `other`. `--not-from-me` skips the messages you send and your own typing. It keeps updates to your messages, because an update names the message's author rather than who caused it.
 
 ### Calendar, Availability & Transcripts
 
