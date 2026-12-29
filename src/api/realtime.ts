@@ -27,6 +27,7 @@ const SILENT_PINGS_LIMIT = 1.5;
 /** Covers messages Teams had stored but not delivered yet, and a clock slightly off from Teams'. */
 const RECOVERY_MARGIN_MS = 10_000;
 const RECOVERY_ATTEMPTS = 3;
+const DEFAULT_CHECKPOINT_INTERVAL_MS = 120_000;
 const MAX_REMEMBERED_MESSAGES = 5_000;
 
 export interface WatchWebSocket {
@@ -52,9 +53,11 @@ export const WATCH_EVENT_KINDS = [
 
 export type WatchEventKind = (typeof WATCH_EVENT_KINDS)[number];
 
+const CONNECTION_EVENT_KINDS = ["connected", "disconnected", "recovered", "checkpoint"] as const;
+
 export interface WatchEvent {
-  /** The last three report on the connection itself: no filter hides them, and `once` ignores them. */
-  event_kind: WatchEventKind | "connected" | "disconnected" | "recovered";
+  /** Those outside `WatchEventKind` report on the watch: no filter hides them, and `once` ignores them. */
+  event_kind: WatchEventKind | (typeof CONNECTION_EVENT_KINDS)[number];
   resource_type?: string;
   conversation_id?: string;
   message_id?: string;
@@ -63,9 +66,10 @@ export interface WatchEvent {
   text?: string;
   typing?: "start" | "clear";
   received_at: string;
-  /** On a message that arrived while disconnected, with the time it was sent. */
-  recovered?: true;
+  /** On messages. */
   sent_at?: string;
+  /** On a message that arrived while disconnected. */
+  recovered?: true;
   /** On `disconnected`. */
   reason?: string;
   /** On connection events: when Teams was last known to be delivering. */
@@ -73,13 +77,17 @@ export interface WatchEvent {
   /** On `recovered`: how many messages the catch-up emitted, and whether it may have missed any. */
   recovered_messages?: number;
   complete?: boolean;
+  /** On `recovered`: the catch-up failed, and will be tried again. Only the first failure is reported. */
+  retrying?: true;
   error?: string;
+  /** On `checkpoint`: everything Teams had before this time has been emitted. */
+  delivered_until?: string;
   raw?: unknown;
 }
 
 /** Whether an event reports on the connection rather than on something in Teams. */
 export function isConnectionEvent(event: WatchEvent): boolean {
-  return ["connected", "disconnected", "recovered"].includes(event.event_kind);
+  return (CONNECTION_EVENT_KINDS as readonly string[]).includes(event.event_kind);
 }
 
 export interface WatchOptions {
@@ -96,6 +104,8 @@ export interface WatchOptions {
    * messages included, because those can be someone else's doing.
    */
   fromMe?: boolean;
+  /** Start by catching up on the messages sent since this time. */
+  sinceMs?: number;
   timeoutSeconds?: number;
   once?: boolean;
   includeRaw?: boolean;
@@ -110,6 +120,7 @@ export interface WatchOptions {
   reconnectBaseDelayMs?: number;
   maxReconnectDelayMs?: number;
   maxReconnectAttempts?: number;
+  checkpointIntervalMs?: number;
 }
 
 export function isValidTrouterHost(host: string): boolean {
@@ -202,12 +213,15 @@ export async function watchEvents(session: TeamsSession, opts: WatchOptions): Pr
   let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
 
   const startedAtMs = Date.now();
+  /** A catch-up never reaches further back than the watch itself was asked to. */
+  const oldestWantedMs = opts.sinceMs === undefined ? startedAtMs : opts.sinceMs - RECOVERY_MARGIN_MS;
   let myUserId: string | undefined;
   let online: boolean | null = null;
   /** When Teams was last known to be delivering events. */
   let aliveAtMs = startedAtMs;
   /** Start of a gap whose messages haven't been recovered yet. */
-  let gapStartMs: number | null = null;
+  let gapStartMs: number | null = opts.sinceMs ?? null;
+  let failureReported = false;
   let recovery = Promise.resolve();
   /** Live events waiting for a catch-up: one list per pending catch-up, oldest first. */
   let held: WatchEvent[][] = [];
@@ -251,16 +265,19 @@ export async function watchEvents(session: TeamsSession, opts: WatchOptions): Pr
   };
 
   const recover = async (sinceMs: number): Promise<void> => {
+    const now = () => new Date().toISOString();
     const gapStartedAt = new Date(sinceMs).toISOString();
-    for (let attempt = 1; !stopped; attempt++) {
+    let count = 0;
+    let error = "";
+    for (let attempt = 1; attempt <= RECOVERY_ATTEMPTS && !stopped; attempt++) {
+      if (attempt > 1) await sleepAbortable(reconnectBaseMs * 2 ** (attempt - 2), controller.signal);
       try {
         const missed = await fetchMissedMessages(session.withSignal(controller.signal), {
           conversationId: opts.conversationId,
-          sinceMs: Math.max(startedAtMs, sinceMs - RECOVERY_MARGIN_MS),
+          sinceMs: Math.max(oldestWantedMs, sinceMs - RECOVERY_MARGIN_MS),
         });
         // A stop partway leaves what was read so far, and none of it can go out any more.
         if (stopped) return;
-        let count = 0;
         for (const m of missed.messages) {
           const emitted = emit({
             event_kind: "new_message",
@@ -270,17 +287,21 @@ export async function watchEvents(session: TeamsSession, opts: WatchOptions): Pr
             ...(m.sender_id ? { sender_id: m.sender_id } : {}),
             ...(m.text ? { text: m.text } : {}),
             sent_at: m.time,
-            received_at: new Date().toISOString(),
+            received_at: now(),
             recovered: true,
           });
           if (emitted) count++;
+        }
+        if (missed.retryableError) {
+          error = missed.retryableError;
+          continue;
         }
         emit({
           event_kind: "recovered",
           gap_started_at: gapStartedAt,
           recovered_messages: count,
           complete: missed.complete,
-          received_at: new Date().toISOString(),
+          received_at: now(),
         });
         opts.onStatus?.(
           `Recovered ${count} message(s) missed since ${gapStartedAt}` +
@@ -288,26 +309,51 @@ export async function watchEvents(session: TeamsSession, opts: WatchOptions): Pr
         );
         return;
       } catch (err) {
-        if (stopped) return;
-        if (attempt < RECOVERY_ATTEMPTS && !(err instanceof AuthRequiredError)) {
-          await sleepAbortable(reconnectBaseMs * 2 ** (attempt - 1), controller.signal);
-          continue;
-        }
-        // The next reconnect tries this gap again.
-        gapStartMs = Math.min(sinceMs, gapStartMs ?? sinceMs);
-        const error = err instanceof Error ? err.message : String(err);
-        emit({
-          event_kind: "recovered",
-          gap_started_at: gapStartedAt,
-          recovered_messages: 0,
-          complete: false,
-          error,
-          received_at: new Date().toISOString(),
-        });
-        opts.onStatus?.(`Could not recover messages missed since ${gapStartedAt}: ${error}`);
-        return;
+        error = err instanceof Error ? err.message : String(err);
+        if (err instanceof AuthRequiredError) break;
       }
     }
+    if (stopped) return;
+
+    // Leaves the gap open, for the next checkpoint or reconnect to try again.
+    gapStartMs = Math.min(sinceMs, gapStartMs ?? sinceMs);
+    opts.onStatus?.(`Could not recover all messages missed since ${gapStartedAt}, will retry: ${error}`);
+    if (failureReported) return;
+    failureReported = true;
+    emit({
+      event_kind: "recovered",
+      gap_started_at: gapStartedAt,
+      recovered_messages: count,
+      complete: false,
+      retrying: true,
+      error,
+      received_at: now(),
+    });
+  };
+
+  /** Catches up on the open gap, if there is one. */
+  const closeGap = () => {
+    if (gapStartMs === null) return;
+    const sinceMs = gapStartMs;
+    gapStartMs = null;
+    if (opts.kinds && !opts.kinds.includes("new_message")) return;
+    held.push([]);
+    recovery = recovery
+      .then(() => recover(sinceMs))
+      .finally(() => {
+        held.shift()?.forEach(emit);
+        checkpoint();
+      });
+  };
+
+  /** Says how far delivery got, unless messages from before that point may still come. */
+  const checkpoint = () => {
+    if (!online || gapStartMs !== null || held.length > 0) return;
+    emit({
+      event_kind: "checkpoint",
+      delivered_until: new Date(aliveAtMs).toISOString(),
+      received_at: new Date().toISOString(),
+    });
   };
 
   const onOffline = (reason: string) => {
@@ -325,19 +371,22 @@ export async function watchEvents(session: TeamsSession, opts: WatchOptions): Pr
   const onOnline = () => {
     online = true;
     aliveAtMs = Date.now();
-    const sinceMs = gapStartMs;
-    gapStartMs = null;
+    failureReported = false;
     emit({
       event_kind: "connected",
-      ...(sinceMs !== null ? { gap_started_at: new Date(sinceMs).toISOString() } : {}),
+      ...(gapStartMs !== null ? { gap_started_at: new Date(gapStartMs).toISOString() } : {}),
       received_at: new Date().toISOString(),
     });
-    if (sinceMs === null || (opts.kinds && !opts.kinds.includes("new_message"))) return;
-    held.push([]);
-    recovery = recovery
-      .then(() => recover(sinceMs))
-      .finally(() => held.shift()?.forEach(emit));
+    closeGap();
+    // Events that came in while registering are emitted first.
+    setTimeout(checkpoint, 0);
   };
+
+  const checkpointTimer = setInterval(() => {
+    if (!online || held.length > 0) return;
+    if (gapStartMs !== null) closeGap();
+    else checkpoint();
+  }, opts.checkpointIntervalMs ?? DEFAULT_CHECKPOINT_INTERVAL_MS);
 
   const stopAll = () => {
     if (stopped) return;
@@ -347,6 +396,7 @@ export async function watchEvents(session: TeamsSession, opts: WatchOptions): Pr
     // Releasing an event can stop the watch by itself, with `once`.
     if (stopped) return;
     stopped = true;
+    clearInterval(checkpointTimer);
     if (timeoutTimer) {
       clearTimeout(timeoutTimer);
       timeoutTimer = null;
@@ -356,6 +406,7 @@ export async function watchEvents(session: TeamsSession, opts: WatchOptions): Pr
 
   if (opts.signal) {
     if (opts.signal.aborted) {
+      stopAll();
       return;
     }
     opts.signal.addEventListener("abort", stopAll, { once: true });
@@ -725,6 +776,7 @@ function runSingleConnection(params: {
             if (parsedMsg.sender) event.sender = parsedMsg.sender;
             if (parsedMsg.sender_id) event.sender_id = parsedMsg.sender_id;
             if (parsedMsg.text) event.text = parsedMsg.text;
+            if (parsedMsg.time) event.sent_at = parsedMsg.time;
           } else if (resource && eventKind === "typing") {
             event.typing = messageType.startsWith("Control/ClearTyping") ? "clear" : "start";
             const senderId = extractUserIdFromMri(resource.from);

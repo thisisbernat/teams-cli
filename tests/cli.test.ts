@@ -87,6 +87,8 @@ describe("CLI argument validation and exit codes", () => {
     ["meetings --days 63", ["meetings", "--days", "63"]],
     ["watch --timeout invalid", ["watch", "--timeout", "invalid"]],
     ["watch --timeout 0", ["watch", "--timeout", "0"]],
+    ["watch --since nonsense", ["watch", "--since", "nonsense"]],
+    ["watch --since in the future", ["watch", "--since", "2999-01-01T00:00:00Z"]],
     ["watch --from-me --not-from-me", ["watch", "--from-me", "--not-from-me"]],
     ["watch --from-me without a kind it lets through", ["watch", "--from-me", "--kind", "message_update,presence"]],
     ["watch --kind invalid", ["watch", "--kind", "invalid"]],

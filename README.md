@@ -133,15 +133,18 @@ teams watch --conversation <id> --json        # NDJSON stream for one conversati
 teams watch --once --timeout 30 --json --raw  # Wait for one event (include raw Trouter payload)
 teams watch --conversation <id> --kind new_message --not-from-me --once  # Wait for a reply
 teams watch --kind new_message --from-me --json  # Messages you send, from any device
+teams watch --since 2h --json                 # First catch up on the last two hours
 ```
 
 > `--kind` takes a comma-separated list of `new_message`, `message_update`, `typing`, `read_receipt`, `pins_changed`, `thread_update`, `presence` and `other`. Presence events belong to no conversation, so `--conversation` leaves them out. `--not-from-me` skips the messages you send and your own typing. It keeps updates to your messages, because an update names the message's author rather than who caused it. `--from-me` is stricter: only the messages you send and your own typing come through, so text you add later by editing a message doesn't.
 
 > Messages sent with `teams send` are from you too. A script that answers what `--from-me` shows it must not react to its own answers.
 
-> If the connection drops, `teams watch` reconnects and catches up on the messages it missed. They carry `recovered: true` and `sent_at` with `--json`. Typing, presence, read receipts, edits and reactions from the gap are not recovered.
+> If the connection drops, `teams watch` reconnects and catches up on the messages it missed. They carry `recovered: true` with `--json`. `--since` does the same for messages sent before it started. Typing, presence, read receipts, edits and reactions from the gap are not recovered.
 
-> With `--json` the stream also reports on the connection itself: `connected`, `disconnected` (with a `reason`) and `recovered`, which has `complete: false` when messages may still be missing since `gap_started_at`. `--kind` doesn't hide these events and `--once` doesn't stop on them.
+> With `--json` the stream also reports on the connection itself: `connected`, `disconnected` (with a `reason`) and `recovered`, which has `complete: false` when messages may still be missing since `gap_started_at`. With `retrying: true` the catch-up failed and `teams watch` keeps trying; without it, some messages are out of reach. `--kind` doesn't hide these events and `--once` doesn't stop on them.
+
+> To resume after a restart without losing messages, use the `checkpoint` events, sent every two minutes: everything up to `delivered_until` has been shown. Save that time once you have handled the events before it, and pass it as `--since` on the next start. Don't save a message's `sent_at` instead, because an earlier gap may still be open. `--since` starts ten seconds early and some messages will repeat, so skip any `conversation_id` and `message_id` you have already handled.
 
 ### Calendar, Availability & Transcripts
 
