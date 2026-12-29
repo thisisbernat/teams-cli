@@ -144,7 +144,7 @@ teams watch --since 2h --json                 # First catch up on the last two h
 
 > With `--json` the stream also reports on the connection itself: `connected`, `disconnected` (with a `reason`) and `recovered`, which has `complete: false` when messages may still be missing since `gap_started_at`. With `retrying: true` the catch-up failed and `teams watch` keeps trying; without it, some messages are out of reach. `--kind` doesn't hide these events and `--once` doesn't stop on them.
 
-> To resume after a restart without losing messages, use the `checkpoint` events, sent every two minutes: everything up to `delivered_until` has been shown. Save that time once you have handled the events before it, and pass it as `--since` on the next start. Don't save a message's `sent_at` instead, because an earlier gap may still be open. `--since` starts ten seconds early and some messages will repeat, so skip any `conversation_id` and `message_id` you have already handled.
+> To resume after a restart without losing messages, use the `checkpoint` events, sent every two minutes: everything up to `delivered_until` has been shown. Save that time once you have handled the events before it, and pass it as `--since` on the next start. Don't save a message's `sent_at` instead, because an earlier gap may still be open. `--since` starts ten seconds early and some messages will repeat, so skip any `conversation_id` and `message_id` you have already handled. `--once` shows the messages from those ten seconds but doesn't stop on them.
 
 ### Calendar, Availability & Transcripts
 

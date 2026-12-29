@@ -2309,6 +2309,19 @@ describe("watchEvents gaps", () => {
     expect(Date.parse(w.checkpoints[0]!.delivered_until!)).toBeGreaterThan(sinceMs + 59_000);
   });
 
+  test("once shows messages up to sinceMs, but ends on the first one after it", async () => {
+    const sinceMs = Date.now() - 60_000;
+    const w = startWatch({ sinceMs, once: true, kinds: ["new_message"] }, () => [
+      stored("4", ALICE, sinceMs + 20_000),
+      stored("3", ALICE, sinceMs + 10_000),
+      stored("2", ALICE, sinceMs),
+      stored("1", ALICE, sinceMs - 5_000),
+    ]);
+    await w.connect(1);
+    await w.done;
+    expect(w.kinds()).toEqual(["connected", "new_message:1", "new_message:2", "new_message:3"]);
+  });
+
   test("sends checkpoints whatever the filters, and none while disconnected", async () => {
     const w = startWatch({ checkpointIntervalMs: 15, kinds: ["typing"], once: true, reconnectBaseDelayMs: 80 });
     await w.connect(1);
