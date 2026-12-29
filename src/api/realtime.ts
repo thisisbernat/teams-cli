@@ -597,16 +597,20 @@ function runSingleConnection(params: {
     }
     signal.addEventListener("abort", onAbort, { once: true });
 
-    pingTimer = setInterval(() => {
+    /** Ends the connection if it was silent for too long, and returns whether it was. */
+    const endIfSilent = (): boolean => {
       const silentMs = Date.now() - lastFrameAtMs;
-      if (silentMs > pingIntervalMs * SILENT_PINGS_LIMIT) {
-        finish({
-          kind: "reconnect",
-          reason: `no answer for ${Math.round(silentMs / 1000)}s`,
-          error: new Error(`Trouter stopped answering (${host})`),
-        });
-        return;
-      }
+      if (silentMs <= pingIntervalMs * SILENT_PINGS_LIMIT) return false;
+      finish({
+        kind: "reconnect",
+        reason: `no answer for ${Math.round(silentMs / 1000)}s`,
+        error: new Error(`Trouter stopped answering (${host})`),
+      });
+      return true;
+    };
+
+    pingTimer = setInterval(() => {
+      if (endIfSilent()) return;
       if (ws.readyState === WebSocket.OPEN) {
         ackCounter++;
         try {
@@ -807,6 +811,9 @@ function runSingleConnection(params: {
     };
 
     ws.addEventListener("message", (ev) => {
+      // After a suspend, a buffered frame can arrive before the ping timer fires. It doesn't
+      // prove that Teams was delivering during the silence, so the gap has to start before it.
+      if (endIfSilent()) return;
       lastFrameAtMs = Date.now();
       if (registered && !settled) onAlive();
       pendingMessages.push(String(ev.data));

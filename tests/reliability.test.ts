@@ -2190,6 +2190,32 @@ describe("watchEvents gaps", () => {
     await w.stop();
   });
 
+  test("a frame after a long silence opens a gap from before the silence", async () => {
+    const realNow = Date.now;
+    let skippedMs = 0;
+    Date.now = () => realNow() + skippedMs;
+    try {
+      const history: unknown[] = [];
+      const w = startWatch({ checkpointIntervalMs: 15 }, () => history);
+      await w.connect(1);
+      const suspendedAt = Date.now();
+      history.push(stored("1", ALICE, suspendedAt + 120_000));
+      skippedMs = 300_000;
+      w.sockets[0]!.emit("message", { data: '6:::1+["pong"]' });
+      await w.until(() => w.kinds().includes("disconnected"));
+      const lost = w.events.at(-1)!;
+      expect(lost.reason).toContain("no answer");
+      expect(Date.parse(lost.gap_started_at!)).toBeLessThanOrEqual(suspendedAt);
+      for (const c of w.checkpoints) expect(Date.parse(c.delivered_until!)).toBeLessThanOrEqual(suspendedAt);
+      await w.connect(2);
+      await w.until(() => w.kinds().includes("recovered"));
+      await w.stop();
+      expect(w.kinds()).toContain("new_message:1");
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
   test("reports a failed catch-up, and covers its gap on the next reconnect", async () => {
     let failing = true;
     const missed = stored("1", ALICE, Date.now() + 1_000);
