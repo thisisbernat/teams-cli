@@ -896,6 +896,9 @@ program
       raw?: boolean;
     },
   ) {
+    if (cmdOpts.conversation !== undefined && cmdOpts.kind?.every((k) => k === "presence")) {
+      this.error("--conversation leaves out presence events: add another kind to --kind, or drop --conversation");
+    }
     const { session, opts } = makeSession(this);
     const ac = new AbortController();
     const onSig = () => ac.abort();
