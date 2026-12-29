@@ -91,6 +91,11 @@ export interface WatchOptions {
    * an update names the message's author, not whoever caused it.
    */
   notFromMe?: boolean;
+  /**
+   * Only emit the user's own new messages and typing. Nothing else passes, updates to their
+   * messages included, because those can be someone else's doing.
+   */
+  fromMe?: boolean;
   timeoutSeconds?: number;
   once?: boolean;
   includeRaw?: boolean;
@@ -215,13 +220,11 @@ export async function watchEvents(session: TeamsSession, opts: WatchOptions): Pr
     const aboutConnection = isConnectionEvent(event);
     if (!aboutConnection) {
       if (opts.kinds && !(opts.kinds as readonly string[]).includes(kind)) return false;
-      if (
-        myUserId &&
+      const mine =
+        myUserId !== undefined &&
         (kind === "new_message" || kind === "typing") &&
-        event.sender_id?.toLowerCase() === myUserId.toLowerCase()
-      ) {
-        return false;
-      }
+        event.sender_id?.toLowerCase() === myUserId.toLowerCase();
+      if (mine ? opts.notFromMe : opts.fromMe) return false;
       if (kind === "new_message" && event.message_id) {
         const key = `${event.conversation_id} ${event.message_id}`;
         if (emittedMessages.has(key)) return false;
@@ -418,7 +421,7 @@ export async function watchEvents(session: TeamsSession, opts: WatchOptions): Pr
 
       if (stopped) return;
 
-      myUserId = opts.notFromMe ? userIdFromToken(token) : undefined;
+      myUserId = opts.notFromMe || opts.fromMe ? userIdFromToken(token) : undefined;
       const correlationId = randomUUID();
       const clientInfo = JSON.stringify({
         cv: CLIENT_VERSION,
