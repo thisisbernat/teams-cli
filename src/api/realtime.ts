@@ -232,7 +232,11 @@ export async function watchEvents(session: TeamsSession, opts: WatchOptions): Pr
       }
     }
     opts.onEvent(event);
-    if (opts.once && !aboutConnection) stopAll();
+    if (opts.once && !aboutConnection) {
+      // This was the one event asked for.
+      held = [];
+      stopAll();
+    }
     return true;
   };
 
